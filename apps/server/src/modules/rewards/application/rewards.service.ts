@@ -1,3 +1,5 @@
+import { InventoryService } from '../../inventory/application/inventory.service';
+import { worldSpecies } from '@game/core';
 import { Inject, Injectable } from '@nestjs/common';
 import { Battle, Content, addLog, gainExperience, victoryRecipients } from '@game/core';
 import { TransactionContext } from '../../../shared/application/unit-of-work';
@@ -9,6 +11,7 @@ export class RewardsService {
   constructor(
     @Inject(RewardsRepository) private readonly repository: RewardsRepository,
     @Inject(CharactersService) private readonly characters: CharactersService,
+    @Inject(InventoryService) private readonly inventory: InventoryService,
   ) {}
 
   async award(battle: Battle, content: Content, context: TransactionContext) {
@@ -23,6 +26,13 @@ export class RewardsService {
       const character = await this.characters.update(characterId, content, character => {
         levelsGained = gainExperience(character, experience, config);
       }, context);
+      if (battle.encounter) {
+        const loot = worldSpecies[battle.encounter.kind].loot.map(itemId => ({ itemId, quantity: 1 }));
+        const result = await this.inventory.tryReceiveCargo(characterId, loot, content, context);
+        if (!result.received) battle.encounter.pendingLoot = true;
+        addLog(battle, (result.received ? 'В рюкзаке — ' : 'Освободите место для трофеев — ') +
+          loot.map(entry => content.items.find(item => item.id === entry.itemId)?.name ?? entry.itemId).join(', '));
+      }
       battle.rewards.push({ characterId, experience, levelsGained });
       addLog(battle, `${character.name}: +${experience} опыта${levelsGained ? `, новый уровень ${character.level}, +${levelsGained * config.skillPointsPerLevel} очков навыков` : ''}`);
     }

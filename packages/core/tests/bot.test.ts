@@ -45,3 +45,14 @@ test('bot battle has one winner, no dungeon waves, and never awards the NPC', ()
   assert.deepEqual(victoryRecipients(battle), [hero.id]);
   battle.winner = 1; assert.deepEqual(victoryRecipients(battle), []);
 });
+
+test('world encounters use a species opponent and the usual turn engine', () => {
+  const hero = createCharacter('hero', 'Герой', seedContent);
+  const battle = newBattle('test', 'Лесной волк', 'bot', 'on-match', hero, seedContent);
+  battle.encounter = { worldId: 'forest', cellId: '1:2', kind: 'wolf', characterId: hero.id };
+  startBattle(battle, () => .9);
+  assert.equal(battle.fighters[0].name, 'Лесной волк');
+  assert.equal(battle.fighters[0].hp, 140);
+  runNpcTurns(battle);
+  assert.equal(battle.activeId, hero.id);
+});

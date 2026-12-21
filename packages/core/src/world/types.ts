@@ -41,6 +41,7 @@ export interface VoxelChunk {
 export interface WorldRegion {
   cellId: string; seed: number; revision: number;
   size: VoxelPosition; chunkSize: VoxelPosition; spawn: VoxelPosition; chunks: VoxelChunk[];
+  monsters?: import('./monsters').WorldMonster[];
   liquidBlockIds?: string[];
   blockHealth?: Record<string, { hp: number; maxHp: number }>;
   lastHitAt?: Record<string, number>;
@@ -65,7 +66,7 @@ export interface VoxelWorld {
   id: string; partyId: string; generatorRevision: 1; seed: number; rngState: number;
   revision: number; status: 'active' | 'closed'; catalog: WorldCatalog; settings: WorldSettings;
   map: WorldCell[]; regions: WorldRegion[];
-  location: { cellId: string; position: WorldPosition | null; motion?: WorldMotion } | null;
+  location: { cellId: string; position: WorldPosition | null; monsters?: import('./monsters').WorldMonster[]; motion?: WorldMotion } | null;
   gatherers: WorldGatherer[];
 }
 export interface WorldCargoManifest {

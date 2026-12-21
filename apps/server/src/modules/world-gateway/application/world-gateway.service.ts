@@ -1,3 +1,6 @@
+import { BattlesService } from '../../battles/application/battles.service';
+import { type WorldExpeditionView } from '@game/core';
+import { z } from 'zod';
 import { StateChanges } from '../../../shared/application/state-changes';
 import { ConflictException, ForbiddenException, HttpException, Inject, Injectable, Logger, Optional, NotFoundException, ServiceUnavailableException, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
@@ -28,6 +31,7 @@ export class WorldGatewayService implements OnModuleInit, OnModuleDestroy {
     @Inject(PartiesService) private readonly parties: PartiesService, @Inject(InventoryService) private readonly inventory: InventoryService,
     @Inject(ContentService) private readonly content: ContentService, @Inject(CharactersService) private readonly characters: CharactersService,
     @Inject(WorldJournalService) private readonly journal: WorldJournalService, @Inject(WorldRemote) private readonly remote: WorldRemote, @Inject(WorldCargoService) private readonly cargo: WorldCargoService,
+    @Inject(BattlesService) private readonly battles: BattlesService,
     @Optional() @Inject(StateChanges) private readonly changes?: StateChanges) {}
   private enabled() {
     if (this.stopping) throw new ServiceUnavailableException('Сервер завершает работу');
@@ -76,6 +80,8 @@ export class WorldGatewayService implements OnModuleInit, OnModuleDestroy {
       if (existing) return existing;
       if (!registration || registration.partyId !== party.id) throw new ForbiddenException('Нет доступа к экспедиции этой группы');
       if (registration.state !== 'active') throw new ConflictException('Экспедиция завершается или уже закрыта');
+      if (action.type !== 'collect' && (await this.battles.encounters(worldId, context)).some(row => row.active))
+        throw new ConflictException('Сначала завершите бой экспедиции');
       if (action.type !== 'harvest' && !recipeId && action.type !== 'collect' && party.leaderPlayerId !== playerId) throw new ForbiddenException('Отрядом управляет лидер');
       const actor = identity(party, session), admissionId = randomUUID();
       const tool = action.type === 'harvest'
@@ -109,7 +115,26 @@ export class WorldGatewayService implements OnModuleInit, OnModuleDestroy {
       return identity(party, session);
     });
     await access(); await this.drain(worldId);
-    return this.remote.read(worldId, await access());
+    const snapshot = await this.remote.read(worldId, await access()) as WorldExpeditionView;
+    return { ...snapshot, encounters: await this.battles.encounters(worldId) };
+  }
+  async encounter(session: AccountSession, worldId: string, raw: unknown) {
+    const { kind, revision } = z.object({ kind: z.enum(['wolf','boar','golem','ent']), revision: z.number().int().nonnegative() }).strict().parse(raw);
+    worldId = worldIdSchema.parse(worldId);
+    const before = await this.transactions.run(context => this.journal.registration(worldId, context));
+    const view = await this.get(session, worldId);
+    return this.transactions.run(async context => {
+      const party = await this.parties.worldAccess(session, context);
+      const current = await this.journal.registration(worldId, context);
+      if (!current || current.partyId !== party.id || party.leaderPlayerId !== session.account.id) throw new ForbiddenException('Бой начинает лидер');
+      if (current.state !== 'active' || current.sequence !== before?.sequence || view.revision !== revision || (await this.journal.pending(worldId)).length)
+        throw new ConflictException('Участок изменился, обновите мир');
+      if (!view.location?.monsters?.some(m => m.kind === kind && m.contact)) throw new ConflictException('Подойдите ближе к противнику');
+      const id = await this.battles.encounter({ worldId, cellId: view.location.cellId, kind,
+        partyCharacterIds: party.members.map(member => member.characterId), characterId: identity(party, session).characterId }, context);
+      this.changes?.publish({ topics: ['world'], accountIds: party.members.map(m => m.playerId) }, context);
+      return { id };
+    });
   }
   async manifests(session: AccountSession, worldId: string, characterId: string) {
     this.enabled(); worldId = worldIdSchema.parse(worldId); characterId = worldIdSchema.parse(characterId);

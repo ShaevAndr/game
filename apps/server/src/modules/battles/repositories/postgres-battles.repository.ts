@@ -68,8 +68,17 @@ export class PostgresBattlesRepository extends BattlesRepository {
       .limit(1).executeTakeFirst();
     return !!row;
   }
-  async create(battle: Battle) {
-    await this.db.sql.insertInto('battles').values({ id: battle.id, version: battle.version, data: JSON.stringify(battle) }).execute();
+  async encounters(worldId: string, context?: TransactionContext) {
+    return this.db.session(context).selectFrom('battles').select(['id',
+      sql<string>`data->'encounter'->>'cellId'`.as('cellId'),
+      sql<string>`data->'encounter'->>'characterId'`.as('characterId'),
+      sql<import('@game/core').Species>`data->'encounter'->>'kind'`.as('kind'),
+      sql<boolean>`coalesce((data->'encounter'->>'pendingLoot')::boolean, false)`.as('pendingLoot'),
+      sql<boolean>`data->>'status' = 'active'`.as('active')])
+      .where(sql<boolean>`data->'encounter'->>'worldId' = ${worldId}`).execute();
+  }
+  async create(battle: Battle, context?: TransactionContext) {
+    await this.db.session(context).insertInto('battles').values({ id: battle.id, version: battle.version, data: JSON.stringify(battle) }).execute();
   }
   async removeRoom(id: string, context: TransactionContext) {
     const transaction = this.db.session(context);

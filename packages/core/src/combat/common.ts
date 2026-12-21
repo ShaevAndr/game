@@ -1,3 +1,4 @@
+import { worldSpecies } from '../world/monsters';
 import { Battle, Character, Content, Fighter, emptyEnergy, tileTypes } from '../types';
 import { effectiveStats } from '../skills';
 import { ENERGY_CAP, totalEnergy } from './rules';
@@ -38,7 +39,13 @@ export function joinBattle(b: Battle, character: Character, team: number) {
 }
 export function startBattle(b: Battle, random: () => number = Math.random) {
   if (b.status !== 'waiting') throw new Error('Бой уже начался');
-  if (b.kind === 'bot') {
+  if (b.encounter) {
+    const species = worldSpecies[b.encounter.kind];
+    b.fighters.push({ id: 'forest-' + b.encounter.kind, team: 1, npc: true, name: species.name,
+      combatLevel: species.level, hp: species.hp, stats: { maxHp: species.hp, attack: 5 + species.level * 2, defense: species.level, maxEnergy: ENERGY_CAP },
+      energy: emptyEnergy(), skillEnergy: 0, guardDefense: 0, inventory: [], cooldowns: {}, skillIds: [...b.fighters[0].skillIds] });
+    addLog(b, 'На пути отряда — ' + species.name);
+  } else if (b.kind === 'bot') {
     if (b.fighters.length !== 1 || b.fighters[0].npc || b.fighters[0].team !== 0) throw new Error('Для боя с ботом нужен один игрок');
     const hero = b.fighters[0];
     b.fighters.push({ ...(hero.combatLevel ? { combatLevel: hero.combatLevel } : {}), id: 'bot-opponent', name: `Бот: ${hero.name}`, team: 1, npc: true, stats: { ...hero.stats }, hp: hero.stats.maxHp, energy: emptyEnergy(), skillEnergy: 0, guardDefense: 0, inventory: [], equipment: structuredClone(hero.equipment ?? []), backpack: [], cooldowns: {}, skillIds: [...hero.skillIds], skillLevels: { ...hero.skillLevels }, ...(hero.attributes ? { attributes: structuredClone(hero.attributes), attributeState: structuredClone(hero.attributeState) } : {}) });

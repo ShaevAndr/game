@@ -72,7 +72,7 @@ export class WorldService {
       if (!await this.repository.save(transition.state, record.state.revision, context)) throw new ConflictException('Состояние мира изменилось');
       await this.repository.seal(transition.outcome.manifests, context);
       const result: WorldCommandResult = { worldId, operationId: request.command.operationId, revision: transition.state.revision,
-        ...(request.command.action.type === 'move' && transition.state.location?.position && transition.state.location.motion ? { motion: { position: { ...transition.state.location.position }, velocity: { ...transition.state.location.motion.velocity }, grounded: transition.state.location.motion.grounded, sequence: transition.state.location.motion.sequence } } : {}),
+        ...(request.command.action.type === 'move' && transition.state.location?.position && transition.state.location.motion ? { monsters: transition.state.location.monsters, motion: { position: { ...transition.state.location.position }, velocity: { ...transition.state.location.motion.velocity }, grounded: transition.state.location.motion.grounded, sequence: transition.state.location.motion.sequence } } : {}),
         outcome: { type: transition.outcome.type, success: transition.outcome.success, ...(transition.outcome.hit ? { hit: transition.outcome.hit } : {}), loot: transition.outcome.loot,
           xpGained: transition.outcome.xpGained, manifestIds: transition.outcome.manifests.filter(manifest => manifest.characterId === actor.characterId).map(manifest => manifest.id) } };
       await this.repository.finish(worldId, actor.playerId, hash, result, transition.outcome.rolls, context);

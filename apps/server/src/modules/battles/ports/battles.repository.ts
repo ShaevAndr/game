@@ -12,7 +12,8 @@ export abstract class BattlesRepository {
   abstract find(id: string): Promise<Battle | undefined>;
   abstract hasActiveCharacter(characterId: string, context?: TransactionContext): Promise<boolean>;
   abstract expired(now: number, limit: number): Promise<string[]>;
-  abstract create(battle: Battle): Promise<void>;
+  abstract encounters(worldId: string, context?: TransactionContext): Promise<NonNullable<import('@game/core').WorldExpeditionView['encounters']>>;
+  abstract create(battle: Battle, context?: TransactionContext): Promise<void>;
   /** Remove a locked waiting room and its offers in the caller's transaction. */
   abstract removeRoom(id: string, context: TransactionContext): Promise<void>;
   abstract lock(id: string, context: TransactionContext): Promise<{ battle: Battle; version: number } | undefined>;

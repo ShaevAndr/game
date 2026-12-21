@@ -103,6 +103,30 @@ test('main server admits world commands against current parties and canonical re
       await call(b.token, `${path}/actions`, { operationId: randomUUID(), expectedRevision: (await state(b)).revision, action: { type: 'leave' } }, 403);
     });
 
+    await t.test('one encounter per creature, enforced by the server across concurrent requests and reloads', async () => {
+      const initial = await state();
+      const request = { revision: initial.revision, kind: 'boar' };
+      await call(a.token, `${path}/encounters`, request, 409);
+      await world!.get(WorldTransactions).run(async context => {
+        const repository = world!.get(WorldRepository), record = (await repository.load(worldId, context))!;
+        const location = record.state.location!;
+        location.monsters = [{ kind: 'boar', position: { ...location.position! }, chasing: false, contact: true }];
+        const revision = record.state.revision++;
+        await repository.save(record.state, revision, context);
+      });
+      request.revision = (await state()).revision;
+      await call(b.token, `${path}/encounters`, request, 403);
+      const start = () => call<{ id: string }>(a.token, `${path}/encounters`, request);
+      const [first, second] = await Promise.all([start(), start()]);
+      assert.equal(first.id, second.id);
+      const battle = await call<import('@game/core').Battle>(a.token, '/battles/' + first.id);
+      assert.equal(battle.fighters.find(f => f.npc)?.name, 'Кабан');
+      await call(a.token, `${path}/actions`, { operationId: randomUUID(), expectedRevision: request.revision, action: { type: 'leave' } }, 409);
+      await call(a.token, '/battles/' + first.id + '/actions', { characterId: a.hero.id, version: battle.version, action: { type: 'surrender' } });
+      assert.equal((await start()).id, first.id);
+      assert.deepEqual((await state()).location?.position, initial.location?.position);
+    });
+
     await t.test('ownership and tool class are resolved on the main server; supplied authority is rejected', async () => {
       const request = await makeMine(b, bShovel);
       await call(b.token, `${path}/actions`, { ...request, tool: { toolClassId: 'shovel' } }, 400);

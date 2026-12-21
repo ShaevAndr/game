@@ -7,7 +7,7 @@ import { inventoryApi } from '../../inventory/api/inventory.api';
 import { worldApi } from '../api/world.api';
 import { parsePendingWorldCommand, pendingOperationId, type PendingWorldCommand } from './commands';
 
-export function useWorld(playerId: string, characterId: string, party: Party | null, onChanged: () => Promise<void>) {
+export function useWorld(playerId: string, characterId: string, party: Party | null, onChanged: () => Promise<void>, onRoom: (id: string) => void) {
   const key = `world-operation:${playerId}:${characterId}`;
   const [view, setView] = useState<WorldExpeditionView | null>(null), [inventory, setInventory] = useState<InventoryView | null>(null);
   const [cargo, setCargo] = useState<WorldCargoDocument[]>([]), [ready, setReady] = useState(false), [stale, setStale] = useState(true);
@@ -39,7 +39,7 @@ export function useWorld(playerId: string, characterId: string, party: Party | n
         const snapshot = current.worldId ? await worldApi.get(current.worldId, signal) : null;
         const next = snapshot?.status === 'closed' ? null : snapshot;
         if (live()) {
-          setView(previous => previous?.id === next?.id && previous?.revision === next?.revision && previous?.partyRevision === next?.partyRevision ? previous : next);
+          setView(previous => previous?.id === next?.id && previous?.revision === next?.revision && previous?.partyRevision === next?.partyRevision && JSON.stringify(previous?.encounters) === JSON.stringify(next?.encounters) ? previous : next);
           setStale(current.state === 'closing'); setLoadError(''); setReady(true);
         }
       } catch (reason) {
@@ -101,7 +101,7 @@ export function useWorld(playerId: string, characterId: string, party: Party | n
             const current = viewRef.current;
             if (current?.id === result.worldId && result.revision >= current.revision && current.location) {
               const { position, ...motion } = result.motion;
-              const next = { ...current, revision: result.revision, location: { ...current.location, position, motion } };
+              const next = { ...current, revision: result.revision, location: { ...current.location, monsters: result.monsters, position, motion } };
               viewRef.current = next; setView(next); setStale(false); motionApplied = true;
             }
           }
@@ -127,7 +127,31 @@ export function useWorld(playerId: string, characterId: string, party: Party | n
     collectionAttempt.current = revision;
     void send({ kind: 'action', worldId: view.id, command: { operationId: operationId(), expectedRevision: view.revision, action: { type: 'collect' } } });
   }, [view, ready, stale, busy, pending]);
-  return { view, inventory, cargo, ready, stale, error: error || loadError, cargoError, inventoryError, busy, motionReset, moving: busy && pending?.kind === 'action' && pending.command.action.type === 'move', pending: !!pending && !busy, refresh: () => { void refresh(); },
+  const active = view?.encounters?.find(row => row.active);
+  const monsters = (view?.location?.monsters ?? []).filter(mob => !view?.encounters?.some(row =>
+    row.cellId === view.location?.cellId && row.kind === mob.kind));
+  const contact = monsters.find(m => m.contact && m.chasing) ?? monsters.find(m => m.contact);
+  const fight = async () => {
+    if (active) { onRoom(active.id); return; }
+    if (!view || !contact || stale || pendingRef.current || sending.current || view.leaderPlayerId !== playerId) return;
+    sending.current = true; setBusy(true); setError('');
+    try {
+      const result = await worldApi.encounter(view.id, contact.kind, view.revision);
+      if (mounted.current) onRoom(result.id);
+    } catch (reason) {
+      if (mounted.current) { setError((reason as Error).message); void refresh(); }
+    } finally { sending.current = false; if (mounted.current) setBusy(false); }
+  };
+  const lastAttack = useRef('');
+  useEffect(() => {
+    if (!view || active || busy || pending || stale || !contact?.chasing || view.leaderPlayerId !== playerId) return;
+    const key = view.id + ':' + view.revision;
+    if (lastAttack.current === key) return;
+    lastAttack.current = key;
+    void fight();
+  }, [view, busy, pending, stale, active, contact, playerId]);
+  const trophies = view?.encounters?.filter(row => row.pendingLoot && row.characterId === characterId) ?? [];
+  return { trophies, onRoom, monsters, contact, active, fight, view, inventory, cargo, ready, stale, error: error || loadError, cargoError, inventoryError, busy, motionReset, moving: busy && pending?.kind === 'action' && pending.command.action.type === 'move', pending: !!pending && !busy, refresh: () => { void refresh(); },
     start: () => { if (!pendingRef.current && !sending.current) void send({ kind: 'start', request: { worldId: operationId(), operationId: operationId() } }); },
     act: (action: WorldAction) => { const current = viewRef.current;
       if (current && !pendingRef.current && !sending.current && !stale) { void send({ kind: 'action', worldId: current.id, command: { operationId: operationId(), expectedRevision: current.revision, action } }); return true; } return false; },

@@ -2,6 +2,7 @@ import { worldInputFrameSchema } from '@game/core';
 import { useEffect, useRef, useState } from 'react';
 import type { VoxelPosition, WorldView, WorldMotion, WorldInputFrame } from '@game/core';
 interface Props {
+  monsters: import('@game/core').WorldMonster[]; onFight: () => void;
   region: NonNullable<WorldView['region']>; position: VoxelPosition; revision: number; locked: boolean; paused: boolean;
   motion: WorldMotion | null; motionReset: number; movementEnabled: boolean;
   targetHp: number | null; targetMaxHp: number | null; targetInfo: string;
@@ -17,7 +18,7 @@ export function WorldViewport(props: Props) {
     const target = frame.current?.contentWindow;
     if (!target) return;
     const { region, position, motion, motionReset, movementEnabled, revision, locked, paused, targetInfo, targetHp, targetMaxHp } = current.current;
-    target.postMessage({ channel: 'game-world', type: 'snapshot',
+    target.postMessage({ channel: 'game-world', type: 'snapshot', monsters: current.current.monsters,
       ...(includeRegion || sentRegion.current !== region.revision ? { region } : {}),
       position, motion, motionReset, movementEnabled, revision, locked, paused, targetInfo, targetHp, targetMaxHp }, location.origin);
     sentRegion.current = region.revision;
@@ -30,6 +31,7 @@ export function WorldViewport(props: Props) {
       if (data.type === 'loaded') { sync(true); return; }
       if (data.type === 'ready') { setFailed(false); return; }
       if (data.type === 'failed') { setFailed(true); return; }
+      if (data.type === 'fight' && !next.paused) { next.onFight(); return; }
       if (data.type === 'inventory') { if (!next.paused) next.onInventory(); return; }
       if (next.paused) { if (data.type === 'move') frame.current?.contentWindow?.postMessage({ channel: 'game-world', type: 'motion-rejected' }, location.origin); return; }
       if (data.type === 'target' && data.position === null) { next.onSelect(null); return; }

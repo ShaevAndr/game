@@ -3,6 +3,10 @@ import type { CraftingRecipe } from '../crafting';
 
 const material = (id: string, name: string, description: string): Item => ({ id, name, description, groupId: 'resources', stackLimit: 999 });
 export const gatheringItems: Item[] = [
+  material('wolf-fur', 'Волчий мех', 'Тёплый мех лесного волка.'),
+  material('wolf-fang', 'Волчий клык', 'Трофей лесного охотника.'),
+  material('meat', 'Мясо кабана', 'Свежая добыча охотника.'),
+  material('ancient-wood', 'Древняя древесина', 'Редкая сердцевина энта.'),
   material('silverleaf', 'Серебролист', 'Листья для больших лечебных зелий.'),
   material('oak-wood', 'Дубовая древесина', 'Рукояти инструментов и прочные заготовки.'),
   material('pine-wood', 'Сосновая древесина', 'Лёгкие заготовки для оружия.'),
@@ -46,6 +50,7 @@ export const gatheringRecipes: CraftingRecipe[] = [
   recipe('craft-digging-shovel', 'Землекопная лопата', [['oak-wood', 2], ['flint', 3]], 'digging-shovel', 1, 'blacksmith'),
   recipe('craft-copper-axe', 'Медный топор', [['oak-wood', 3], ['copper-ore', 3], ['tree-resin', 1]], 'copper-axe', 1, 'blacksmith'),
   recipe('craft-clay-flask', 'Пустая глиняная фляга', [['river-clay', 2], ['peat', 1]], 'clay-flask'),
+  recipe('sew-wolf-armor', 'Броня с волчьим мехом', [['wolf-fur', 1], ['leather', 2], ['wild-flax', 1]], 'leather-armor'),
   recipe('weave-forest-armor', 'Плетёная лесная броня', [['wild-flax', 4], ['reed', 3], ['tree-resin', 2]], 'leather-armor'),
   recipe('forge-woodland-sword', 'Меч с сосновой рукоятью', [['iron-ore', 4], ['pine-wood', 2], ['copper-ore', 1]], 'iron-sword'),
   recipe('brew-silverleaf-potion', 'Настой серебролиста', [['silverleaf', 2], ['healing-herb', 2]], 'greater-potion'),

@@ -7,6 +7,7 @@ import { BattleScreen } from './components/BattleScreen';
 import { useBattle } from './model/useBattle';
 
 interface Props {
+  onWorld: () => void;
   roomId: string;
   characterId: string;
   hasCharacter: boolean;
@@ -20,7 +21,7 @@ interface Props {
   refreshArena: () => Promise<void>;
 }
 
-export function BattlePage({ roomId, characterId, hasCharacter, arena, busy, run, onError, onRoom, onChallenge, onChanged, refreshArena }: Props) {
+export function BattlePage({ onWorld, roomId, characterId, hasCharacter, arena, busy, run, onError, onRoom, onChallenge, onChanged, refreshArena }: Props) {
   const { battle, clockOffset, updateBattle, refreshBattle, animating, fieldMotion, missingRoomId } = useBattle(roomId, onError);
   useEffect(() => {
     if (missingRoomId !== roomId) return;
@@ -43,7 +44,13 @@ export function BattlePage({ roomId, characterId, hasCharacter, arena, busy, run
   return <>
     <div className="page-heading">
       <h1>{battle?.name ?? 'Загрузка боя…'}</h1>
-      <button className="ghost" onClick={() => onRoom('')}>← Все комнаты</button>
+      {battle?.encounter ? <>
+        {battle.encounter.pendingLoot && battle.encounter.characterId === characterId &&
+          <button disabled={busy} onClick={() => void run(async () => {
+            updateBattle(await battlesApi.trophy(roomId, characterId)); await onChanged();
+          }, refreshBattle)}>Получить трофеи</button>}
+        <button className="ghost" onClick={onWorld}>← Вернуться в мир</button>
+      </> : <button className="ghost" onClick={() => onRoom('')}>← Все комнаты</button>}
     </div>
     {battle ? <BattleScreen
       key={battle.id} battle={battle} characterId={characterId} hasCharacter={hasCharacter}

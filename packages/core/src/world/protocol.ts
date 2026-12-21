@@ -45,6 +45,7 @@ export type ExecuteWorldRequest = z.infer<typeof executeWorldSchema>;
 /** Compact acknowledgement: persisted receipts must never retain deleted geometry. */
 export interface WorldCommandResult {
   worldId: string; operationId: string; revision: number;
+  monsters?: import('./monsters').WorldMonster[];
   motion?: { position: WorldPosition; velocity: WorldPosition; grounded: boolean; sequence: number };
   inventoryDelivery?: { status: 'imported' | 'available'; reason?: string };
   outcome: { type: WorldOutcome['type'] | 'start' | 'party'; success: boolean; hit?: WorldOutcome['hit']; loot: GatheringLoot[]; xpGained: number; manifestIds: string[] };
@@ -88,6 +89,8 @@ export interface WorldDeliveryResult { status: number; body: WorldCommandResult 
 export const worldDeliveryResultSchema = z.object({
   status: z.number().int().min(200).max(499), body: z.union([
     z.object({ worldId: worldIdSchema, operationId: worldIdSchema, revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+      monsters: z.array(z.object({ kind: z.enum(['wolf','boar','golem','ent']), chasing: z.boolean(), contact: z.boolean(),
+        position: z.object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite() }) })).optional(),
       motion: z.object({ position: z.object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite() }).strict(), velocity: z.object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite() }).strict(), grounded: z.boolean(), sequence: z.number().int().nonnegative() }).strict().optional(),
       inventoryDelivery: z.object({ status: z.enum(['imported', 'available']), reason: z.string().optional() }).strict().optional(),
       outcome: z.object({ type: z.enum(['start', 'party', 'travel', 'enter', 'leave', 'move', 'harvest', 'build', 'fill', 'collect', 'close']), success: z.boolean(),

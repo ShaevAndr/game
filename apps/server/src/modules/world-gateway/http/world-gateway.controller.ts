@@ -7,6 +7,9 @@ export class WorldGatewayController {
   @Post() start(@Req() request: AccountRequest, @Body() body: unknown) { return this.service.start(request.identity!, body); }
   @Get('current') current(@Req() request: AccountRequest) { return this.service.current(request.identity!); }
   @Get(':id') get(@Req() request: AccountRequest, @Param('id', new ParseUUIDPipe()) id: string) { return this.service.get(request.identity!, id); }
+  @Post(':id/encounters') encounter(@Req() request: AccountRequest, @Param('id', new ParseUUIDPipe()) id: string, @Body() body: unknown) {
+    return this.service.encounter(request.identity!, id, body);
+  }
   @Post(':id/actions') execute(@Req() request: AccountRequest, @Param('id', new ParseUUIDPipe()) id: string, @Body() body: unknown) { return this.service.execute(request.identity!, id, body); }
   @Get(':id/manifests') manifests(@Req() request: AccountRequest, @Param('id', new ParseUUIDPipe()) id: string, @Query('characterId') characterId: string) {
     return this.service.manifests(request.identity!, id, characterId);

@@ -48,14 +48,14 @@ export function GamePage({ screen, roomId, session, game, party, arenaActions, b
         onCrafting={() => onNavigate('crafting')} onInventory={() => onNavigate('inventory')}/>;
     case 'world':
       return <Suspense fallback={<section className="panel" role="status">Загрузка мира…</section>}>
-        <WorldPage playerId={session.account.id} characterId={characterId}
+        <WorldPage onRoom={onRoom} playerId={session.account.id} characterId={characterId}
           party={party.state?.party ?? null} partyReady={!!party.state} partyBusy={party.busy || party.pending}
           inventoryOpen={inventoryOpen} content={content} onChanged={refreshCharacters}
           onInventory={() => onNavigate('inventory')} onCrafting={() => onNavigate('crafting')}
           onGathering={() => onNavigate('gathering')}/>
       </Suspense>;
     case 'arena':
-      return roomId ? <BattlePage key={roomId}
+      return roomId ? <BattlePage onWorld={() => onNavigate('world')} key={roomId}
         roomId={roomId} characterId={characterId} hasCharacter={!!character} arena={arena}
         {...actions} onRoom={onRoom} onChallenge={arenaActions.challenge} refreshArena={refreshArena}/>
         : <ArenaPage characterId={characterId} hasCharacter={!!character} arena={arena}

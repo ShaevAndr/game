@@ -10,6 +10,9 @@ const idSchema = z.string().uuid();
 @Controller('battles')
 export class BattlesController {
   constructor(@Inject(BattlesService) private readonly service: BattlesService) {}
+  @Post(':id/trophy') async trophy(@Param('id') id: string, @Body() body: unknown) {
+    return battleView(await this.service.claimTrophy(idSchema.parse(id), z.object({ characterId: idSchema }).strict().parse(body).characterId));
+  }
   @Get() async list() { return (await this.service.list()).map(battleView); }
   @OwnResources({ kind: 'character', from: 'params', key: 'characterId' })
   @Get('arena/:characterId') arena(@Param('characterId') characterId: string) { return this.service.arenaState(idSchema.parse(characterId)); }

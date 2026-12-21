@@ -13,7 +13,8 @@ const recipe = (id: string) => seedContent.recipes!.find(value => value.id === i
 test('seeded recipes pass content validation and basic recipes are known by default', () => {
   assert.ok(contentSchema.safeParse(seedContent).success);
   const recipes = knownRecipes(seedContent.recipes!);
-  assert.equal(recipes.length, 23);
+  assert.equal(recipes.length, 24);
+  assert.deepEqual(recipe('sew-wolf-armor').outputs, [{ itemId: 'leather-armor', quantity: 1 }]);
   assert.ok(recipes.some(recipe => recipe.id === 'craft-clay-flask'));
   assert.ok(knownRecipes(seedContent.recipes!).every(recipe => recipe.knownByDefault));
 });

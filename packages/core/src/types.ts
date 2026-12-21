@@ -157,6 +157,7 @@ export interface Fighter { combatLevel?: number; id: string; characterId?: strin
 export type Board = TileType[][];
 export interface SkillChoice { matchPowerBps: number; skillId: string; enabled: boolean; reason?: string; magnitude?: number; targeting?: SkillTargeting; targetIds?: string[]; damagePreviews?: (DamageChances & { targetId: string })[]; effectPreviews?: EffectPreview[] }
 export interface Battle {
+  encounter?: { worldId: string; cellId: string; kind: import('./world/monsters').Species; characterId: string; partyCharacterIds?: string[]; pendingLoot?: boolean };
   id: string; name: string; kind: BattleKind; rule: Rule; status: 'waiting' | 'active' | 'finished';
   combatVersion: 1; skillChoices?: SkillChoice[]; matchedElements?: Element[];
   attributeRngState?: number;

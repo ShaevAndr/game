@@ -11,7 +11,7 @@ export function useWorldControls({ world, playerId, party, partyReady, partyBusy
   const [selected, setSelected] = useState<VoxelPosition | null>(null), [toolId, setToolId] = useState<string | null>(null);
   const [menu, setMenu] = useState<'tools' | 'buildings' | null>(null), [recipeId, setRecipeId] = useState(worldBuildingRecipes[0].id);
   const isLeader = (!party || party.leaderPlayerId === playerId) && (!view || view.leaderPlayerId === playerId);
-  const controlsLocked = world.busy || world.pending || partyBusy || world.stale || !partyReady || !world.ready;
+  const controlsLocked = !!world.active || world.busy || world.pending || partyBusy || world.stale || !partyReady || !world.ready;
   const leader = party?.members.find(member => member.playerId === party.leaderPlayerId);
   const itemName = (id: string) => content?.items.find(item => item.id === id)?.name ?? world.inventory?.definitions.find(item => item.id === id)?.name ?? id;
   const selectedBlock = view?.region?.blocks.find(block => sameVoxel(block.position, selected));
@@ -58,7 +58,7 @@ export function useWorldControls({ world, playerId, party, partyReady, partyBusy
     window.addEventListener('keydown', keydown); return () => window.removeEventListener('keydown', keydown);
   }, [view, isLeader, controlsLocked, paused, onInventory, world.act]);
 
-  const movementEnabled = isLeader && !partyBusy && partyReady && world.ready && !world.stale && !world.pending && (!world.busy || world.moving);
+  const movementEnabled = !world.active && isLeader && !partyBusy && partyReady && world.ready && !world.stale && !world.pending && (!world.busy || world.moving);
   return { movementEnabled, position, selected, setSelected, tool, tools, setToolId, menu, setMenu, recipeId, setRecipeId,
     recipe, canBuild, isLeader, controlsLocked, leader, itemName, selectedBlock, blockType, amount,
     paused, hit, fill, flaskCount, move, reason, near };

@@ -10,3 +10,4 @@ export * from './building';
 export * from './protocol';
 export * from './cargo';
 export * from './movement';
+export * from './monsters';

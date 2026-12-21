@@ -82,7 +82,8 @@ function fixture(kind: 'duel' | 'bot' = 'duel', battlefield: BattlefieldOptions 
   const events = { publish: (b: Battle) => { published.push(structuredClone(b)); } } as BattleEvents;
   const characters = new CharactersService(new PostgresCharactersRepository(adapter), content);
   const skills = new SkillsService(adapter, characters, content, {} as SkillsCatalogService);
-  const rewards = new RewardsService(new PostgresRewardsRepository(adapter), characters);
+  const inventory = { state: async (ownerId: string) => ({ ownerId, inventories: [], items: [] }) } as unknown as InventoryService;
+  const rewards = new RewardsService(new PostgresRewardsRepository(adapter), characters, inventory);
   const history = new BattleHistoryService(new PostgresBattleArchiveOutbox(adapter), {} as BattleHistoryRepository, {} as TaskQueue);
   const battles = new PostgresBattlesRepository(adapter);
   battles.hasActiveCharacter = async id => Object.values(state.battles).some(row => row.data.status === 'active' && row.data.fighters.some(f => f.characterId === id));
@@ -91,10 +92,9 @@ function fixture(kind: 'duel' | 'bot' = 'duel', battlefield: BattlefieldOptions 
   battles.arenaState = async () => ({ incoming: [], outgoing: [], activeBattleId: null });
   let time = 100000;
   battles.expired = async now => Object.values(state.battles).filter(row => row.data.status === 'active' && row.data.turnDeadlineAt !== undefined && row.data.turnDeadlineAt <= now).map(row => row.data.id);
-  const inventory = { state: async (ownerId: string) => ({ ownerId, inventories: [], items: [] }) } as unknown as InventoryService;
   const service = new BattlesService(adapter, battles, characters, content, rewards, history, events, new BattlefieldService(), inventory, { now: () => time, random: () => 0 }, {} as IdentityService);
   const command = () => ({ characterId: winnerId, version: 0, action: { type: 'skill', skillId: 'strike', targetId: battle.fighters[1].id } });
-  return { service, characters, skills, command, published, locks, setTime: (now: number) => { time = now; }, state: () => state, failWrite: () => { failCharacterWrite = true; }, failOutbox: () => { failOutboxWrite = true; } };
+  return { inventory, service, characters, skills, command, published, locks, setTime: (now: number) => { time = now; }, state: () => state, failWrite: () => { failCharacterWrite = true; }, failOutbox: () => { failOutboxWrite = true; } };
 }
 test('server timeout advances an abandoned turn exactly once under concurrent ticks', async () => {
   const f = fixture(), battle = f.state().battles[battleId].data;
@@ -318,4 +318,22 @@ test('a lethal skill-less swap commits once with rewards and archive, and rolls 
   assert.equal(finished.fighters.find(fighter => fighter.id === loserId)!.hp, 0);
   assert.equal(finished.version, 1); assert.equal(f.state().receipts.length, 1);
   assert.deepEqual(f.state().outbox[battleId], finished); assert.equal(f.published.length, 1);
+});
+
+test('full backpack preserves a world trophy and two simultaneous claims only grant it once', async () => {
+  const f = fixture('bot');
+  f.state().battles[battleId].data.encounter = { worldId: 'forest', cellId: '1:2', kind: 'wolf', characterId: winnerId };
+  f.inventory.tryReceiveCargo = async () => ({ received: false, reason: 'full' });
+  const granted: string[] = [];
+  f.inventory.receiveInTransaction = async (id, items) => {
+    assert.equal(id, winnerId);
+    granted.push(...items.map(item => item.itemId));
+    return { ownerId: id, inventories: [], items: [] };
+  };
+  const result = await f.service.command(battleId, f.command());
+  assert.equal(result.encounter?.pendingLoot, true);
+  await assert.rejects(f.service.claimTrophy(battleId, loserId));
+  await Promise.all([f.service.claimTrophy(battleId, winnerId), f.service.claimTrophy(battleId, winnerId)]);
+  assert.deepEqual(granted, ['wolf-fur', 'wolf-fang']);
+  assert.equal(f.state().battles[battleId].data.encounter?.pendingLoot, undefined);
 });

@@ -86,7 +86,7 @@ test('world screen: rendering, targeting, leader movement, recovery, cargo and m
         }
         const result: WorldCommandResult = { worldId: world.id, operationId: body.operationId, revision: world.revision, outcome: { type: transition.outcome.type, success: transition.outcome.success, ...(transition.outcome.hit ? { hit: transition.outcome.hit } : {}),
           loot: transition.outcome.loot, xpGained: transition.outcome.xpGained, manifestIds: transition.outcome.manifests.map(manifest => manifest.id) },
-          ...(body.action.type === 'move' ? { motion: { position: world.location!.position!, velocity: world.location!.motion!.velocity, grounded: world.location!.motion!.grounded, sequence: world.location!.motion!.sequence } } : {}),
+          ...(body.action.type === 'move' ? { monsters: world.location!.monsters, motion: { position: world.location!.position!, velocity: world.location!.motion!.velocity, grounded: world.location!.motion!.grounded, sequence: world.location!.motion!.sequence } } : {}),
           ...(body.action.type === 'collect' ? { inventoryDelivery: { status: 'imported' as const } } : {}) };
         receipts.set(body.operationId, result);
         if (lostNext) { lostNext = false; hideReceipts = true; return send({ message: 'Результат команды пока неизвестен' }, 503); }

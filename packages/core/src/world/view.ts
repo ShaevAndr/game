@@ -5,6 +5,7 @@ import { insideRegion, isWorldLiquid, voxelIndex, voxelNeighbors, worldBlockAt, 
 import type { WorldMember } from './protocol';
 
 export interface WorldExpeditionView extends WorldView {
+  encounters?: { id: string; cellId: string; kind: import('./monsters').Species; characterId: string; pendingLoot: boolean; active: boolean }[];
   partyRevision: number; ownerFence: number; leaderPlayerId: string; members: WorldMember[];
 }
 export interface CurrentWorldExpedition { worldId: string | null; state: 'active' | 'closing' | null }

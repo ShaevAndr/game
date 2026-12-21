@@ -1,7 +1,7 @@
 import { StateChanges } from '../../../shared/application/state-changes';
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Optional, NotFoundException } from '@nestjs/common';
 import { randomInt, randomUUID } from 'node:crypto';
-import { ArenaChallenge, Battle, BattleFrame, DEFAULT_TURN_SECONDS, applyAction, battleBelt, characterFighter, commandSchema, createBattleSchema, expireMatchedTurn, joinBattle, joinBattleSchema, newBattle, runNpcTurns, startBattle } from '@game/core';
+import { worldSpecies, ArenaChallenge, Battle, BattleFrame, DEFAULT_TURN_SECONDS, applyAction, battleBelt, characterFighter, commandSchema, createBattleSchema, expireMatchedTurn, joinBattle, joinBattleSchema, newBattle, runNpcTurns, startBattle } from '@game/core';
 import { z } from 'zod';
 import { TransactionContext, UnitOfWork } from '../../../shared/application/unit-of-work';
 import { CharactersService } from '../../characters/application/characters.service';
@@ -36,6 +36,46 @@ export class BattlesService {
     @Inject(IdentityService) private readonly identity: IdentityService,
     @Optional() @Inject(StateChanges) private readonly changes?: StateChanges,
   ) {}
+
+  encounters(worldId: string, context?: TransactionContext) { return this.repository.encounters(worldId, context); }
+
+  async encounter(encounter: NonNullable<Battle['encounter']>, context: TransactionContext) {
+    await this.repository.lockMatchmaking(context);
+    const previous = await this.encounters(encounter.worldId, context);
+    const existing = previous.find(row => row.cellId === encounter.cellId && row.kind === encounter.kind);
+    if (existing) return existing.id;
+    if (previous.some(row => row.active)) throw new ConflictException('Отряд уже в бою');
+    const content = await this.content.get(true);
+    const hero = await this.characters.get(encounter.characterId, content, context);
+    const battle = newBattle(randomUUID(), worldSpecies[encounter.kind].name, 'bot', 'on-match', hero, content, {}, this.battlefield);
+    battle.encounter = encounter;
+    battle.log = [];
+    await this.prepareStart(battle, context);
+    runNpcTurns(battle, this.battlefield);
+    if (battle.status === 'active') battle.turnDeadlineAt = this.runtime.now() + DEFAULT_TURN_SECONDS * 1000;
+    await this.repository.create(battle, context);
+    if (battle.status === 'finished') {
+      await this.rewards.award(battle, content, context);
+      await this.repository.save(battle, context);
+      await this.history.stage(battle, context);
+    }
+    return battle.id;
+  }
+
+  async claimTrophy(id: string, characterId: string) {
+    return this.transactions.run(async context => {
+      const row = await this.repository.lock(id, context);
+      if (!row?.battle.encounter || row.battle.encounter.characterId !== characterId) throw new ForbiddenException();
+      const battle = row.battle;
+      if (battle.encounter?.pendingLoot) {
+        await this.inventory.receiveInTransaction(characterId, worldSpecies[battle.encounter.kind].loot.map(itemId => ({ itemId, quantity: 1 })), await this.content.get(), context);
+        delete battle.encounter.pendingLoot;
+        battle.version++;
+        await this.repository.save(battle, context);
+      }
+      return battle;
+    });
+  }
 
   async list() { return this.repository.list(await this.identity.onlineCharacterIds()); }
   async get(id: string) {
@@ -108,6 +148,7 @@ export class BattlesService {
       state.version = row.version + 1;
       await this.repository.save(state, context);
       if (finished) await this.history.stage(state, context);
+      if (finished && state.encounter) this.changes?.publish({ topics: ['world'], characterIds: state.encounter.partyCharacterIds ?? [state.encounter.characterId] }, context);
       if (previousStatus !== state.status || previousStatus === 'waiting' || state.fighters.some(fighter => fighter.surrendered)) {
         this.changes?.publish({ topics: ['rooms'] }, context);
         this.changes?.publish({ topics: ['arena'], characterIds: state.fighters.filter(fighter => !fighter.npc).map(fighter => fighter.id) }, context);

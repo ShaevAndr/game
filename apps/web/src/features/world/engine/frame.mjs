@@ -1,3 +1,4 @@
+import { renderMonsters } from './monsters.mjs';
 import { Engine } from 'noa-engine';
 import { createWorldMotion, integrateWorldMovement, worldMovementRules } from '@game/core';
 import { replayWorldInputs } from '../model/movement';
@@ -83,6 +84,7 @@ function initialize(next) {
     const p = { x: previous.x + (predicted.position.x - previous.x) * alpha, y: previous.y + (predicted.position.y - previous.y) * alpha, z: previous.z + (predicted.position.z - previous.z) * alpha };
     noa.entities.setPosition(noa.playerEntity, [p.x, p.y, p.z]);
     noa.entities.setPosition(noa.camera.cameraTarget, [p.x, p.y + eyeHeight, p.z]);
+    renderMonsters(noa, snapshot.monsters ?? [], dt);
     const positionInfo = document.querySelector('#position-info');
     positionInfo.textContent = `X ${(p.x * scale).toFixed(2)} · Y ${(p.y * scale).toFixed(2)} · Z ${(p.z * scale).toFixed(2)} м`;
     for (const axis of ['x', 'y', 'z']) positionInfo.dataset[axis] = String(p[axis] * scale);
@@ -157,6 +159,7 @@ window.addEventListener('message', event => {
   } catch { release(); send('failed'); }
 });
 window.addEventListener('keydown', event => {
+  if (event.code === 'KeyE' && !paused && !event.repeat) { send('fight'); return; }
   if (event.code === 'KeyI' && !event.repeat) { event.preventDefault(); pause(true); send('inventory'); return; }
   if (event.code === 'Escape') { release(); return; }
   if (!paused) { keys.add(event.code); if (event.code === 'Space' && !event.repeat && document.pointerLockElement && enabled) { jumpQueued = true; event.preventDefault(); } }

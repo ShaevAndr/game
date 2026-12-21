@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  applyWorldCommand, canStandInWorld, worldVoxel, createVoxelWorld, defaultWorldSettings, generateWorldMap,
+  advanceMonsters, applyWorldCommand, canStandInWorld, worldVoxel, createVoxelWorld, defaultWorldSettings, generateWorldMap,
   generateWorldRegion, initialWorldCatalog, itemDefinitionSchema, seedContent, validateWorldCatalog,
   resolveWorldTool, worldBlockAt, worldCommandSchema, worldRegionSolid, worldSettingsSchema, worldView, writeWorldBlock, waterFillingRecipe,
   type InventoryState, type ItemDefinition, type VoxelPosition, type VoxelWorld, type WorldAction, type WorldActor, type WorldRecipePermit, type WorldTool,
@@ -452,4 +452,21 @@ test('block HP is shared and persisted, strength changes hit count, and incompat
     writeWorldBlock(currentRegion(world), p, 'oak-trunk');
     assert.equal(worldView(world, actor).region!.blocks.find(block => block.position.x === p.x && block.position.y === p.y && block.position.z === p.z)?.hp, 100);
   }
+});
+
+test('forest creatures pursue on movement ticks, respect walls and leave neutral boars alone', () => {
+  const state = enter(), region = currentRegion(state), p = state.location!.position!;
+  const wolf = { kind: 'wolf' as const, chasing: false, contact: false, position: { ...p, x: p.x + 3 } };
+  const boar = { ...wolf, kind: 'boar' as const, position: { ...p, z: p.z + 2 } };
+  for (let x = 1; x <= 3; x++) {
+    for (let y = -1; y <= 4; y++) writeWorldBlock(region, worldVoxel({ ...p, x: p.x + x, y: p.y + y }), y < 0 ? 'grass' : null);
+  }
+  advanceMonsters(region, [wolf, boar], p, .5, 6, 2);
+  assert.equal(wolf.position.x, p.x + 2);
+  assert.ok(wolf.chasing && wolf.contact);
+  assert.equal(boar.chasing, false);
+  for (let y = 0; y <= 4; y++) writeWorldBlock(region, worldVoxel({ ...p, x: p.x + 1, y: p.y + y }), 'stone');
+  advanceMonsters(region, [wolf], p, .5, 12, 2);
+  assert.equal(wolf.contact, false);
+  assert.equal(wolf.position.x, p.x + 2);
 });
