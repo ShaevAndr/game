@@ -13,7 +13,7 @@ import { Pool } from 'pg';
 import { MongoClient } from 'mongodb';
 import Redis from 'ioredis';
 import { removeTestQueues } from '@game/messaging/testing';
-import { writeWorldBlock, type Account, type AccountLogin, type Character, type PartyState, type WorldCommandResult, type WorldView, type InventoryView } from '@game/core';
+import { writeWorldBlock, type Account, type AccountLogin, type Character, type PartyState, type WorldCommandResult, type WorldExpeditionView, type Battle, type InventoryView } from '@game/core';
 import { AppModule } from '../src/app.module';
 import { ValidationFilter } from '../src/shared/http/validation.filter';
 import { Database } from '../src/infrastructure/database/database.service';
@@ -49,7 +49,7 @@ test('main server admits world commands against current parties and canonical re
   }
   const actors: { token: string; account: Account; hero: Character }[] = [];
   const worldId = randomUUID(), path = `/world/expeditions/${worldId}`;
-  const state = (who = actors[0]) => call<WorldView & { ownerFence: number; leaderPlayerId: string }>(who.token, path);
+  const state = (who = actors[0]) => call<WorldExpeditionView>(who.token, path);
   const parties = (who = actors[0]) => call<PartyState>(who.token, '/parties');
   const partyAction = async (who: typeof actors[number], action: unknown) => {
     const current = await parties(who);
@@ -72,15 +72,19 @@ test('main server admits world commands against current parties and canonical re
     main = await mainApp();
     world = await NestFactory.create(WorldAppModule, { logger: false }); world.setGlobalPrefix('api/v1'); world.useGlobalFilters(new WorldValidationFilter());
     await world.listen(0, '127.0.0.1'); worldUrl = `http://127.0.0.1:${world.getHttpServer().address().port}`; process.env.WORLD_URL = worldUrl;
-    for (const name of ['Лидер', 'Спутник']) {
+    async function addActor(name: string) {
       const account = await call<Account>('', '/accounts', { name: `${name} ${suffix.slice(0, 8)}` });
       const login = await call<AccountLogin>('', '/identity/session', { accountId: account.id });
       const hero = await call<Character>(login.token, '/characters', { name });
       await call(login.token, '/identity/session/character', { characterId: hero.id });
       const content = await main!.get(ContentService).get(true);
       await main!.get(MainTransactions).run(context => main!.get(CharactersService).update(hero.id, content, value => { value.baseAttributes = { ...value.baseAttributes, strength: 100 }; }, context));
-      actors.push({ account, hero, token: login.token });
+      const actor = { account, hero, token: login.token };
+      actors.push(actor);
+      return actor;
     }
+    await addActor('Лидер');
+    await addActor('Спутник');
     const [a, b] = actors;
     const aShovel = await grant(a, 'digging-shovel'), bShovel = await grant(b, 'digging-shovel');
     const axes = [await grant(a, 'woodcutting-axe'), await grant(a, 'copper-axe')];
@@ -125,12 +129,59 @@ test('main server admits world commands against current parties and canonical re
       const start = () => call<{ id: string }>(a.token, `${path}/encounters`, request);
       const [first, second] = await Promise.all([start(), start()]);
       assert.equal(first.id, second.id);
-      const battle = await call<import('@game/core').Battle>(a.token, '/battles/' + first.id);
+      const battle = await call<Battle>(a.token, '/battles/' + first.id);
+      assert.deepEqual(battle.fighters.filter(f => !f.npc).map(f => f.characterId), [a.hero.id]);
       assert.equal(battle.fighters.find(f => f.npc)?.name, 'Кабан');
       await call(a.token, `${path}/actions`, { operationId: randomUUID(), expectedRevision: request.revision, action: { type: 'leave' } }, 409);
       await call(a.token, '/battles/' + first.id + '/actions', { characterId: a.hero.id, version: battle.version, action: { type: 'surrender' } });
       assert.equal((await start()).id, first.id);
       assert.deepEqual((await state()).location?.position, initial.location?.position);
+    });
+
+    await t.test('a world encounter admits all six explicitly selected heroes once', async () => {
+      const additional = [];
+      for (let i = 1; i <= 4; i++) {
+        const member = await addActor(`Союзник ${i}`);
+        additional.push(member);
+        const invitation = await partyAction(a, { type: 'invite', targetPlayerId: member.account.id });
+        await partyAction(member, { type: 'accept', invitationId: invitation.invitationId });
+      }
+      await state(a); // Drain the new party roster before placing the fixture creature.
+      await world!.get(WorldTransactions).run(async context => {
+        const repository = world!.get(WorldRepository), record = (await repository.load(worldId, context))!;
+        const location = record.state.location!;
+        location.monsters = [{ kind: 'wolf', position: { ...location.position! }, chasing: true, contact: true }];
+        const revision = record.state.revision++;
+        await repository.save(record.state, revision, context);
+      });
+      const snapshot = await state();
+      const participantIds = [a, b, ...additional].map(member => member.hero.id);
+      const request = { kind: 'wolf', revision: snapshot.revision, partyRevision: snapshot.partyRevision, participantIds };
+      const encounter = `${path}/encounters`;
+      await call(a.token, encounter, { ...request, partyRevision: snapshot.partyRevision - 1 }, 409);
+      await call(a.token, encounter, { ...request, participantIds: participantIds.slice(1) }, 403);
+      await call(a.token, encounter, { ...request, participantIds: [...participantIds.slice(0, -1), randomUUID()] }, 403);
+      await call(a.token, encounter, { ...request, participantIds: [a.hero.id, a.hero.id] }, 400);
+      await call(b.token, encounter, request, 403);
+      const [first, second] = await Promise.all([
+        call<{ id: string }>(a.token, encounter, request),
+        call<{ id: string }>(a.token, encounter, { ...request, participantIds: [...participantIds].reverse() }),
+      ]);
+      assert.equal(first.id, second.id);
+      await call(a.token, encounter, { ...request, participantIds: [a.hero.id] }, 409);
+      const room = '/battles/' + first.id;
+      let battle = await call<Battle>(b.token, room);
+      assert.deepEqual(battle.fighters.filter(f => !f.npc).map(f => f.characterId).sort(), [...participantIds].sort());
+      assert.equal(battle.fighters.find(fighter => fighter.npc)?.stats.maxHp, 490);
+      assert.equal((await state(b)).encounters?.find(row => row.active)?.id, battle.id);
+      for (const member of [a, b, ...additional]) {
+        const arena = await call<{ activeBattleId: string }>(member.token, '/battles/arena/' + member.hero.id);
+        assert.equal(arena.activeBattleId, battle.id);
+        battle = await call<Battle>(member.token, room + '/actions', { characterId: member.hero.id, version: battle.version, action: { type: 'surrender' } });
+      }
+      assert.equal(battle.status, 'finished');
+      assert.deepEqual((await state(b)).location?.position, snapshot.location?.position);
+      for (const member of additional) await partyAction(a, { type: 'kick', targetPlayerId: member.account.id });
     });
 
     await t.test('ownership and tool class are resolved on the main server; supplied authority is rejected', async () => {

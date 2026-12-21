@@ -1,7 +1,7 @@
 import { StateChanges } from '../../../shared/application/state-changes';
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Optional, NotFoundException } from '@nestjs/common';
 import { randomInt, randomUUID } from 'node:crypto';
-import { worldSpecies, ArenaChallenge, Battle, BattleFrame, DEFAULT_TURN_SECONDS, applyAction, battleBelt, characterFighter, commandSchema, createBattleSchema, expireMatchedTurn, joinBattle, joinBattleSchema, newBattle, runNpcTurns, startBattle } from '@game/core';
+import { worldSpecies, ArenaChallenge, Battle, BattleFrame, DEFAULT_TURN_SECONDS, applyAction, battleBelt, characterFighter, commandSchema, createBattleSchema, expireMatchedTurn, joinBattle, joinBattleSchema, newBattle, pendingWorldTrophies, runNpcTurns, startBattle } from '@game/core';
 import { z } from 'zod';
 import { TransactionContext, UnitOfWork } from '../../../shared/application/unit-of-work';
 import { CharactersService } from '../../characters/application/characters.service';
@@ -43,12 +43,20 @@ export class BattlesService {
     await this.repository.lockMatchmaking(context);
     const previous = await this.encounters(encounter.worldId, context);
     const existing = previous.find(row => row.cellId === encounter.cellId && row.kind === encounter.kind);
-    if (existing) return existing.id;
+    const selected = encounter.participantIds ?? [encounter.characterId];
+    if (existing) {
+      if (existing.participantIds.length !== selected.length || selected.some(id => !existing.participantIds.includes(id)))
+        throw new ConflictException('Эта встреча уже началась с другим составом');
+      return existing.id;
+    }
     if (previous.some(row => row.active)) throw new ConflictException('Отряд уже в бою');
     const content = await this.content.get(true);
     const hero = await this.characters.get(encounter.characterId, content, context);
     const battle = newBattle(randomUUID(), worldSpecies[encounter.kind].name, 'bot', 'on-match', hero, content, {}, this.battlefield);
     battle.encounter = encounter;
+    for (const id of selected) {
+      if (id !== hero.id) battle.fighters.push(characterFighter(await this.characters.get(id, content, context), 0, content));
+    }
     battle.log = [];
     await this.prepareStart(battle, context);
     runNpcTurns(battle, this.battlefield);
@@ -63,18 +71,23 @@ export class BattlesService {
   }
 
   async claimTrophy(id: string, characterId: string) {
-    return this.transactions.run(async context => {
+    const { battle, changed } = await this.transactions.run(async context => {
       const row = await this.repository.lock(id, context);
-      if (!row?.battle.encounter || row.battle.encounter.characterId !== characterId) throw new ForbiddenException();
-      const battle = row.battle;
-      if (battle.encounter?.pendingLoot) {
-        await this.inventory.receiveInTransaction(characterId, worldSpecies[battle.encounter.kind].loot.map(itemId => ({ itemId, quantity: 1 })), await this.content.get(), context);
-        delete battle.encounter.pendingLoot;
-        battle.version++;
-        await this.repository.save(battle, context);
-      }
-      return battle;
+      const encounter = row?.battle.encounter;
+      if (!row || !encounter || !(encounter.participantIds ?? [encounter.characterId]).includes(characterId)) throw new ForbiddenException();
+      const pending = pendingWorldTrophies(encounter);
+      if (!pending.includes(characterId)) return { battle: row.battle, changed: false };
+      const loot = worldSpecies[encounter.kind].loot.map(itemId => ({ itemId, quantity: 1 }));
+      await this.inventory.receiveInTransaction(characterId, loot, await this.content.get(), context);
+      encounter.pendingTrophyCharacterIds = pending.filter(id => id !== characterId);
+      delete encounter.pendingLoot;
+      row.battle.version = row.version + 1;
+      await this.repository.save(row.battle, context);
+      this.changes?.publish({ topics: ['world'], characterIds: [characterId] }, context);
+      return { battle: row.battle, changed: true };
     });
+    if (changed) this.events.publish(battle);
+    return battle;
   }
 
   async list() { return this.repository.list(await this.identity.onlineCharacterIds()); }

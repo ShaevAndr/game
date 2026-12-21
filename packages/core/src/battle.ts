@@ -1,9 +1,13 @@
-import { Action, Battle, Character, Content } from './types';
+import { Action, Battle, BattleEncounter, Character, Content } from './types';
 import { BattlefieldEngine, BattlefieldOptions, defaultBattlefieldEngine } from './battlefield';
 import { characterFighter } from './combat/common';
 import { DEFAULT_TURN_SECONDS } from './combat/belt';
 import { applyMatchedAction, runMatchedNpcTurns } from './combat/matched';
 export { characterFighter, addLog, joinBattle, startBattle } from './combat/common';
+
+export function pendingWorldTrophies(encounter?: BattleEncounter): readonly string[] {
+  return encounter?.pendingTrophyCharacterIds ?? (encounter?.pendingLoot ? [encounter.characterId] : []);
+}
 
 export function newBattle(id: string, name: string, kind: Battle['kind'], rule: Battle['rule'], creator: Character, content: Content, options: BattlefieldOptions = {}, fieldEngine: BattlefieldEngine = defaultBattlefieldEngine): Battle {
   const field = fieldEngine.create(options);

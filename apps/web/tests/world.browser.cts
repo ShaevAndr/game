@@ -6,7 +6,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { applyWorldCommand, createCharacter, createVoxelWorld, defaultWorldSettings, initialWorldCatalog, seedContent, worldView, writeWorldBlock,
-  type Party, type VoxelWorld, type WorldCommand, type WorldCommandResult, type WorldCargoDocument, type WorldActor, findWorldRecipe, waterFillingRecipe, worldVoxel } from '@game/core';
+  characterFighter, newBattle, startBattle, type Battle, type WorldEncounterRequest, type Party, type VoxelWorld, type WorldCommand, type WorldCommandResult, type WorldCargoDocument, type WorldActor, findWorldRecipe, waterFillingRecipe, worldVoxel } from '@game/core';
 
 // Real Chromium/WebGL and the full application; the API fixture uses the shared pure world rules.
 // PostgreSQL, authorization and RabbitMQ have separate test:world/test:cargo integration checks.
@@ -34,6 +34,7 @@ test('world screen: rendering, targeting, leader movement, recovery, cargo and m
   let flint = 8, resin = 2; const resources = new Map<string, number>(); let inventoryReads = 0; const movementErrors: string[] = [];
   let world: VoxelWorld | null = null, cargo: WorldCargoDocument[] = [], lostNext = false, hideReceipts = false, offline = false;
   let simulateIdle = true;
+  let encounterBattle: Battle | undefined;
   const receipts = new Map<string, WorldCommandResult>(), actions: WorldCommand[] = [], errors: string[] = [];
   const screenshotDir = process.env.WORLD_UI_SCREENSHOT_DIR;
   await context.addInitScript(() => sessionStorage.setItem('game-session-token', 'browser-fixture'));
@@ -46,6 +47,7 @@ test('world screen: rendering, targeting, leader movement, recovery, cargo and m
     if (path === '/characters') return send([character]);
     if (path === '/content') return send(seedContent);
     if (path.startsWith('/battles/arena/')) return send({ incoming: [], outgoing: [], activeBattleId: null });
+    if (path === '/battles/' + encounterBattle?.id) return send(encounterBattle);
     if (path === '/parties') return send({ party, incoming: [], outgoing: [], players: [], capacity: 6, serverTime: Date.now() });
     if (path === '/social') return send({ revision: 1, visibilityRevision: 1, relationships: [] });
     if (path === '/chat/feed') return send({ messages: [], before: '', after: '', hasMore: false, partyAccess: null });
@@ -67,6 +69,18 @@ test('world screen: rendering, targeting, leader movement, recovery, cargo and m
     }
     if (path.includes('/operations/')) { const receipt = receipts.get(path.split('/').at(-1)!);
       return send({ state: receipt && !hideReceipts ? 'complete' : 'pending', result: receipt && !hideReceipts ? { status: 201, body: receipt } : null }); }
+    if (path.endsWith('/encounters') && world) {
+      const selection = body as WorldEncounterRequest;
+      encounterBattle = newBattle(randomUUID(), 'Лесной волк', 'bot', 'on-match', character, seedContent);
+      encounterBattle.encounter = { worldId: world.id, cellId: world.location!.cellId, kind: selection.kind,
+        characterId: character.id, participantIds: selection.participantIds };
+      for (const id of selection.participantIds?.filter(id => id !== character.id) ?? []) {
+        const name = party.members.find(member => member.characterId === id)!.characterName;
+        encounterBattle.fighters.push(characterFighter(createCharacter(id, name, seedContent), 0, seedContent));
+      }
+      startBattle(encounterBattle, () => 0);
+      return send({ id: encounterBattle.id }, 201);
+    }
     if (path.endsWith('/actions') && world) {
       const animation = body.action.type === 'move' || body.action.type === 'idle';
       actions.push(body); const previous = receipts.get(body.operationId); if (previous) return send(previous, 201);
@@ -383,13 +397,40 @@ test('world screen: rendering, targeting, leader movement, recovery, cargo and m
     assert.ok(cargo.length > 0 && cargo.every(document => document.status === 'imported'));
     assert.equal(resources.get('pine-wood'), 2); assert.equal(resources.get('peat'), 1);
 
+    // The group leader chooses who enters a hostile encounter.
+    const addCompanion = (name: string) => {
+      const member = { playerId: randomUUID(), characterId: randomUUID(), characterName: name,
+        membershipId: randomUUID(), joinedAt: Date.now(), level: 1 };
+      party.members.push(member);
+      return member;
+    };
+    const scout = addCompanion('Лесник');
+    addCompanion('Знахарь');
+    party.revision++;
+    world = createVoxelWorld({ id: randomUUID(), partyId: party.id, seed: 1234, catalog: initialWorldCatalog,
+      settings: defaultWorldSettings, items: seedContent.items, gatherers: [{ playerId: account.id, characterId: character.id, xp: 1 }] });
+    world = applyWorldCommand(world, { operationId: randomUUID(), expectedRevision: 0, action: { type: 'enter' } }, actor()).state;
+    world.location!.monsters = [{ kind: 'wolf', position: { ...world.location!.position! }, chasing: true, contact: true }];
+    await page.reload();
+    const roster = page.getByRole('dialog', { name: /Участники боя/ });
+    await roster.waitFor();
+    assert.equal(await roster.getByRole('checkbox', { name: /Следопыт/ }).isChecked(), true);
+    assert.equal(await roster.getByRole('checkbox', { name: /Лесник/ }).isChecked(), false);
+    await roster.getByRole('checkbox', { name: /Лесник/ }).check();
+    const startedEncounter = page.waitForRequest(request => request.url().endsWith('/encounters'));
+    await roster.getByRole('button', { name: 'Начать бой · 2' }).click();
+    assert.deepEqual((await startedEncounter).postDataJSON().participantIds, [character.id, scout.characterId]);
+    await page.getByRole('heading', { name: 'Лесной волк', exact: true }).waitFor();
+    await page.getByRole('button', { name: '← Вернуться в мир', exact: true }).waitFor();
+    party.members.splice(1);
+
     // Existing expedition is discovered for a follower without a local world ID.
     world = createVoxelWorld({ id: randomUUID(), partyId: party.id, seed: 1234, catalog: initialWorldCatalog, settings: defaultWorldSettings, items: seedContent.items,
       gatherers: [{ playerId: account.id, characterId: character.id, xp: 1 }] });
     world = applyWorldCommand(world, { operationId: randomUUID(), expectedRevision: 0, action: { type: 'enter' } }, actor()).state;
     party.leaderPlayerId = randomUUID(); party.revision++;
     party.members.push({ playerId: party.leaderPlayerId, characterId: randomUUID(), membershipId: randomUUID(), characterName: 'Лесник', joinedAt: Date.now(), level: 1 });
-    await page.reload(); await page.frameLocator('iframe[title="Мир от первого лица"]').locator('canvas').waitFor();
+    await page.goto(origin + '/#world'); await page.reload(); await page.frameLocator('iframe[title="Мир от первого лица"]').locator('canvas').waitFor();
     await showButtons();
     assert.equal(await page.getByRole('button', { name: 'На север', exact: true }).isDisabled(), true);
     assert.equal(await page.getByRole('button', { name: 'Завершить экспедицию', exact: true }).isDisabled(), true);

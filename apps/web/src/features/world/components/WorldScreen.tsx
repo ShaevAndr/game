@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { WorldScreenProps } from '../model/world-screen';
 import { useWorldControls } from '../model/useWorldControls';
+import { WorldEncounterRoster } from './WorldEncounterRoster';
 import { WorldHelp } from './WorldHelp';
 import { WorldLobby } from './WorldLobby';
 import { WorldExpedition } from './WorldExpedition';
@@ -20,6 +21,14 @@ export function WorldScreen(props: WorldScreenProps) {
           : problem && <div className="world-notice error" role="alert"><span>{problem}</span><button className="ghost" disabled={world.busy} onClick={world.refresh}>Обновить</button></div>}
       </div>
     </header>
+    {world.choosingRoster && view && world.contact && <WorldEncounterRoster
+      key={`${view.id}:${view.partyRevision}:${world.contact.kind}`}
+      kind={world.contact.kind} characterId={props.characterId}
+      members={(party?.members ?? []).filter(member => view.members.some(entry => entry.membershipId === member.membershipId
+        && entry.characterId === member.characterId)).map(member => ({ id: member.characterId, name: member.characterName }))}
+      busy={world.busy || world.stale || world.pending || props.partyBusy || party?.revision !== view.partyRevision}
+      error={world.error}
+      onClose={world.declineRoster} onStart={world.startFight}/>}
     {helpOpen && <WorldHelp onClose={() => setHelpOpen(false)}/>}
     {view ? <WorldExpedition world={world} controls={controls} party={party} onInventory={onInventory}/>
       : <WorldLobby ready={world.ready} locked={controls.controlsLocked} isLeader={controls.isLeader}

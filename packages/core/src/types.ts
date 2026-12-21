@@ -156,8 +156,19 @@ export interface Fighter { combatLevel?: number; id: string; characterId?: strin
 }
 export type Board = TileType[][];
 export interface SkillChoice { matchPowerBps: number; skillId: string; enabled: boolean; reason?: string; magnitude?: number; targeting?: SkillTargeting; targetIds?: string[]; damagePreviews?: (DamageChances & { targetId: string })[]; effectPreviews?: EffectPreview[] }
+export interface BattleEncounter {
+  worldId: string;
+  cellId: string;
+  kind: import('./world/monsters').Species;
+  characterId: string;
+  participantIds?: string[];
+  partyCharacterIds?: string[];
+  pendingTrophyCharacterIds?: string[];
+  /** A pending trophy on a solo encounter saved before group encounters. */
+  pendingLoot?: boolean;
+}
 export interface Battle {
-  encounter?: { worldId: string; cellId: string; kind: import('./world/monsters').Species; characterId: string; partyCharacterIds?: string[]; pendingLoot?: boolean };
+  encounter?: BattleEncounter;
   id: string; name: string; kind: BattleKind; rule: Rule; status: 'waiting' | 'active' | 'finished';
   combatVersion: 1; skillChoices?: SkillChoice[]; matchedElements?: Element[];
   attributeRngState?: number;

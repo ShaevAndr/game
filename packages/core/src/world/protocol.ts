@@ -1,3 +1,4 @@
+import { PARTY_CAPACITY } from '../parties';
 import { worldCommandSchema } from './config';
 import type { VoxelWorld, WorldOutcome, WorldPosition, WorldMotion } from './types';
 import type { GatheringLoot } from '../gathering/types';
@@ -100,4 +101,15 @@ export const worldDeliveryResultSchema = z.object({
     }).strict(), z.object({ message: z.string() }).strict(),
   ]),
 }).strict();
+export const publicWorldEncounterSchema = z.object({
+  kind: z.enum(['wolf', 'boar', 'golem', 'ent']),
+  revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  partyRevision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+  participantIds: z.array(worldIdSchema).min(1).max(PARTY_CAPACITY).optional(),
+}).strict().superRefine(({ participantIds, partyRevision }, context) => {
+  if (participantIds && (partyRevision === undefined || new Set(participantIds).size !== participantIds.length)) {
+    context.addIssue({ code: 'custom', message: 'Укажите ревизию группы и уникальных участников боя' });
+  }
+});
+export type WorldEncounterRequest = z.infer<typeof publicWorldEncounterSchema>;
 export const publicWorldStartSchema = z.object({ worldId: worldIdSchema, operationId: worldIdSchema }).strict();

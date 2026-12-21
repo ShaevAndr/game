@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { ArenaChallenge, ArenaState, Battle } from '@game/core';
+import { ArenaChallenge, ArenaState, Battle, BattleEncounter, pendingWorldTrophies } from '@game/core';
 import { sql } from 'kysely';
 import { Database } from '../../../infrastructure/database/database.service';
 import { TransactionContext } from '../../../shared/application/unit-of-work';
@@ -69,13 +69,15 @@ export class PostgresBattlesRepository extends BattlesRepository {
     return !!row;
   }
   async encounters(worldId: string, context?: TransactionContext) {
-    return this.db.session(context).selectFrom('battles').select(['id',
-      sql<string>`data->'encounter'->>'cellId'`.as('cellId'),
-      sql<string>`data->'encounter'->>'characterId'`.as('characterId'),
-      sql<import('@game/core').Species>`data->'encounter'->>'kind'`.as('kind'),
-      sql<boolean>`coalesce((data->'encounter'->>'pendingLoot')::boolean, false)`.as('pendingLoot'),
+    const rows = await this.db.session(context).selectFrom('battles').select(['id',
+      sql<BattleEncounter>`data->'encounter'`.as('encounter'),
       sql<boolean>`data->>'status' = 'active'`.as('active')])
-      .where(sql<boolean>`data->'encounter'->>'worldId' = ${worldId}`).execute();
+      .where(sql<boolean>`data->'encounter'->>'worldId' = ${worldId}`).orderBy('id').execute();
+    return rows.map(({ id, encounter, active }) => ({
+      id, active, cellId: encounter.cellId, kind: encounter.kind,
+      participantIds: encounter.participantIds ?? [encounter.characterId],
+      pendingTrophyCharacterIds: [...pendingWorldTrophies(encounter)],
+    }));
   }
   async create(battle: Battle, context?: TransactionContext) {
     await this.db.session(context).insertInto('battles').values({ id: battle.id, version: battle.version, data: JSON.stringify(battle) }).execute();

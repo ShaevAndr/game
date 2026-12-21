@@ -18,7 +18,7 @@ export function WorldRegion({ world, controls, onInventory }: Props) {
     setSelected, hit, fill, canBuild, recipeId } = controls;
   if (!view?.region || !position) return null;
   return <>
-        {world.active ? <button onClick={world.fight}>Бой отряда · Открыть</button> :
+        {world.active ? <button onClick={world.fight}>Бой отряда · {world.active.participantIds.includes(world.characterId) ? 'Открыть' : 'Смотреть'}</button> :
           isLeader && world.contact && <button disabled={controlsLocked} onClick={world.fight}>В бой · {worldSpecies[world.contact.kind].name} (E)</button>}
         <Suspense fallback={<div className="world-viewport world-frame world-scene-loading" role="status">Готовим 3D-участок…</div>}><Viewport monsters={world.monsters} onFight={world.fight} key={`${view.id}:${view.region.cellId}`} region={view.region} position={position} revision={view.revision} locked={controlsLocked} paused={paused} motion={view.location?.motion ?? null} motionReset={world.motionReset} movementEnabled={controls.movementEnabled}
           targetInfo={`${blockType?.name ?? 'Наведи прицел на объект'} · ${reason || (blockType?.liquid ? 'ПКМ — набрать воду' : 'ЛКМ — бить')}`} targetHp={selectedBlock?.hp ?? null} targetMaxHp={selectedBlock?.maxHp ?? null}

@@ -1,10 +1,9 @@
 import { BattlesService } from '../../battles/application/battles.service';
 import { type WorldExpeditionView } from '@game/core';
-import { z } from 'zod';
 import { StateChanges } from '../../../shared/application/state-changes';
 import { ConflictException, ForbiddenException, HttpException, Inject, Injectable, Logger, Optional, NotFoundException, ServiceUnavailableException, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
-import { canonicalJson, normalizedWorldCommandSchema, publicWorldStartSchema, worldIdSchema, type AccountSession, type Party, type WorldIdentity, cargoOfferSchema, waterFillingRecipe } from '@game/core';
+import { canonicalJson, normalizedWorldCommandSchema, publicWorldEncounterSchema, publicWorldStartSchema, worldIdSchema, type AccountSession, type Party, type WorldIdentity, cargoOfferSchema, waterFillingRecipe } from '@game/core';
 import { UnitOfWork } from '../../../shared/application/unit-of-work';
 import { PartiesService } from '../../parties/application/parties.service';
 import { InventoryService } from '../../inventory/application/inventory.service';
@@ -119,7 +118,7 @@ export class WorldGatewayService implements OnModuleInit, OnModuleDestroy {
     return { ...snapshot, encounters: await this.battles.encounters(worldId) };
   }
   async encounter(session: AccountSession, worldId: string, raw: unknown) {
-    const { kind, revision } = z.object({ kind: z.enum(['wolf','boar','golem','ent']), revision: z.number().int().nonnegative() }).strict().parse(raw);
+    const { kind, revision, partyRevision, participantIds } = publicWorldEncounterSchema.parse(raw);
     worldId = worldIdSchema.parse(worldId);
     const before = await this.transactions.run(context => this.journal.registration(worldId, context));
     const view = await this.get(session, worldId);
@@ -130,8 +129,15 @@ export class WorldGatewayService implements OnModuleInit, OnModuleDestroy {
       if (current.state !== 'active' || current.sequence !== before?.sequence || view.revision !== revision || (await this.journal.pending(worldId)).length)
         throw new ConflictException('Участок изменился, обновите мир');
       if (!view.location?.monsters?.some(m => m.kind === kind && m.contact)) throw new ConflictException('Подойдите ближе к противнику');
+      if (partyRevision !== undefined && (partyRevision !== party.revision || partyRevision !== view.partyRevision))
+        throw new ConflictException('Состав группы изменился. Выберите участников заново');
+      const characterId = identity(party, session).characterId;
+      const selected = participantIds ?? [characterId];
+      const partyCharacterIds = party.members.map(member => member.characterId);
+      if (!selected.includes(characterId) || selected.some(id => !partyCharacterIds.includes(id)))
+        throw new ForbiddenException('Лидер и все выбранные герои должны состоять в экспедиции');
       const id = await this.battles.encounter({ worldId, cellId: view.location.cellId, kind,
-        partyCharacterIds: party.members.map(member => member.characterId), characterId: identity(party, session).characterId }, context);
+        partyCharacterIds, characterId, participantIds: selected }, context);
       this.changes?.publish({ topics: ['world'], accountIds: party.members.map(m => m.playerId) }, context);
       return { id };
     });

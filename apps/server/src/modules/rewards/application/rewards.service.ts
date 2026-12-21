@@ -1,7 +1,6 @@
 import { InventoryService } from '../../inventory/application/inventory.service';
-import { worldSpecies } from '@game/core';
 import { Inject, Injectable } from '@nestjs/common';
-import { Battle, Content, addLog, gainExperience, victoryRecipients } from '@game/core';
+import { Battle, Content, addLog, gainExperience, victoryRecipients, worldSpecies } from '@game/core';
 import { TransactionContext } from '../../../shared/application/unit-of-work';
 import { CharactersService } from '../../characters/application/characters.service';
 import { RewardsRepository } from '../ports/rewards.repository';
@@ -29,8 +28,8 @@ export class RewardsService {
       if (battle.encounter) {
         const loot = worldSpecies[battle.encounter.kind].loot.map(itemId => ({ itemId, quantity: 1 }));
         const result = await this.inventory.tryReceiveCargo(characterId, loot, content, context);
-        if (!result.received) battle.encounter.pendingLoot = true;
-        addLog(battle, (result.received ? 'В рюкзаке — ' : 'Освободите место для трофеев — ') +
+        if (!result.received) (battle.encounter.pendingTrophyCharacterIds ??= []).push(characterId);
+        addLog(battle, character.name + (result.received ? ' получает трофеи — ' : ': трофеи ждут свободного места — ') +
           loot.map(entry => content.items.find(item => item.id === entry.itemId)?.name ?? entry.itemId).join(', '));
       }
       battle.rewards.push({ characterId, experience, levelsGained });

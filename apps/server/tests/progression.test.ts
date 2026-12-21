@@ -320,20 +320,42 @@ test('a lethal skill-less swap commits once with rewards and archive, and rolls 
   assert.deepEqual(f.state().outbox[battleId], finished); assert.equal(f.published.length, 1);
 });
 
-test('full backpack preserves a world trophy and two simultaneous claims only grant it once', async () => {
+test('world trophies belong to their winning heroes and can each be claimed once', async () => {
   const f = fixture('bot');
-  f.state().battles[battleId].data.encounter = { worldId: 'forest', cellId: '1:2', kind: 'wolf', characterId: winnerId };
+  const battle = f.state().battles[battleId].data;
+  battle.encounter = { worldId: 'forest', cellId: '1:2', kind: 'wolf', characterId: winnerId,
+    participantIds: [winnerId, loserId] };
+  battle.fighters.push({ ...structuredClone(battle.fighters[0]), id: loserId, characterId: loserId });
   f.inventory.tryReceiveCargo = async () => ({ received: false, reason: 'full' });
   const granted: string[] = [];
   f.inventory.receiveInTransaction = async (id, items) => {
-    assert.equal(id, winnerId);
-    granted.push(...items.map(item => item.itemId));
+    granted.push(...items.map(item => `${id}:${item.itemId}`));
     return { ownerId: id, inventories: [], items: [] };
   };
   const result = await f.service.command(battleId, f.command());
-  assert.equal(result.encounter?.pendingLoot, true);
-  await assert.rejects(f.service.claimTrophy(battleId, loserId));
+  assert.deepEqual(result.rewards?.map(entry => entry.characterId), [winnerId, loserId].sort());
+  assert.deepEqual(result.encounter?.pendingTrophyCharacterIds, [winnerId, loserId].sort());
+  await assert.rejects(f.service.claimTrophy(battleId, 'spectator'));
   await Promise.all([f.service.claimTrophy(battleId, winnerId), f.service.claimTrophy(battleId, winnerId)]);
-  assert.deepEqual(granted, ['wolf-fur', 'wolf-fang']);
-  assert.equal(f.state().battles[battleId].data.encounter?.pendingLoot, undefined);
+  assert.deepEqual(f.state().battles[battleId].data.encounter?.pendingTrophyCharacterIds, [loserId]);
+  await f.service.claimTrophy(battleId, loserId);
+  assert.deepEqual(granted, [winnerId, loserId].flatMap(id => [`${id}:wolf-fur`, `${id}:wolf-fang`]));
+  assert.deepEqual(f.state().battles[battleId].data.encounter?.pendingTrophyCharacterIds, []);
+  assert.equal(f.state().battles[battleId].data.version, 3);
+});
+
+test('one pending trophy on an existing solo encounter remains claimable by its original hero', async () => {
+  const f = fixture('bot');
+  const battle = f.state().battles[battleId].data;
+  battle.status = 'finished';
+  battle.encounter = { worldId: 'forest', cellId: '1:2', kind: 'wolf', characterId: winnerId, pendingLoot: true };
+  let granted = 0;
+  f.inventory.receiveInTransaction = async (id) => {
+    granted++;
+    return { ownerId: id, inventories: [], items: [] };
+  };
+  await assert.rejects(f.service.claimTrophy(battleId, loserId));
+  await f.service.claimTrophy(battleId, winnerId);
+  await f.service.claimTrophy(battleId, winnerId);
+  assert.equal(granted, 1);
 });

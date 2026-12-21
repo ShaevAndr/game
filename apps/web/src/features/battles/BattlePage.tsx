@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import type { ArenaState } from '@game/core';
+import { pendingWorldTrophies, type ArenaState } from '@game/core';
 import type { ActionRunner } from '../../shared/model/useAsyncAction';
 import { arenaApi } from '../arena/api/arena.api';
 import { battlesApi } from './api/battles.api';
@@ -45,7 +45,7 @@ export function BattlePage({ onWorld, roomId, characterId, hasCharacter, arena, 
     <div className="page-heading">
       <h1>{battle?.name ?? 'Загрузка боя…'}</h1>
       {battle?.encounter ? <>
-        {battle.encounter.pendingLoot && battle.encounter.characterId === characterId &&
+        {pendingWorldTrophies(battle.encounter).includes(characterId) &&
           <button disabled={busy} onClick={() => void run(async () => {
             updateBattle(await battlesApi.trophy(roomId, characterId)); await onChanged();
           }, refreshBattle)}>Получить трофеи</button>}

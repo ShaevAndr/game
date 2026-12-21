@@ -132,27 +132,50 @@ export function useWorld(playerId: string, characterId: string, party: Party | n
   const monsters = (view?.location?.monsters ?? []).filter(mob => !view?.encounters?.some(row =>
     row.cellId === view.location?.cellId && row.kind === mob.kind));
   const contact = monsters.find(m => m.contact && m.chasing) ?? monsters.find(m => m.contact);
-  const fight = async () => {
-    if (active) { onRoom(active.id); return; }
+  const [rosterOpen, setRosterOpen] = useState(false);
+  const rosterContact = useRef('');
+  const contactKey = view && contact ? `${view.id}:${view.location?.cellId}:${contact.kind}` : '';
+  const group = (view?.members.length ?? 0) > 1;
+  const choosingRoster = rosterOpen && !!contactKey && rosterContact.current === contactKey && !active && group
+    && view?.leaderPlayerId === playerId;
+  const startFight = async (participantIds?: string[]) => {
     if (!view || !contact || stale || pendingRef.current || sending.current || view.leaderPlayerId !== playerId) return;
     sending.current = true; setBusy(true); setError('');
     try {
-      const result = await worldApi.encounter(view.id, contact.kind, view.revision);
+      const result = await worldApi.encounter(view.id, {
+        kind: contact.kind, revision: view.revision,
+        ...(participantIds ? { participantIds, partyRevision: view.partyRevision } : {}),
+      });
       if (mounted.current) onRoom(result.id);
     } catch (reason) {
       if (mounted.current) { setError((reason as Error).message); void refresh(); }
     } finally { sending.current = false; if (mounted.current) setBusy(false); }
   };
+  const fight = () => {
+    if (active) { onRoom(active.id); return; }
+    if (!contactKey || !view || busy || stale || pendingRef.current || sending.current || view.leaderPlayerId !== playerId) return;
+    if (group) {
+      rosterContact.current = contactKey;
+      setRosterOpen(true);
+    } else void startFight();
+  };
+  useEffect(() => {
+    if (contactKey) return;
+    if (!view) return; // A party refresh temporarily clears the view.
+    rosterContact.current = '';
+    setRosterOpen(false);
+  }, [contactKey, view]);
   const lastAttack = useRef('');
   useEffect(() => {
     if (!view || active || busy || pending || stale || !contact?.chasing || view.leaderPlayerId !== playerId) return;
     const key = view.id + ':' + view.revision;
-    if (lastAttack.current === key) return;
+    if (group ? rosterContact.current === contactKey : lastAttack.current === key) return;
     lastAttack.current = key;
-    void fight();
-  }, [view, busy, pending, stale, active, contact, playerId]);
-  const trophies = view?.encounters?.filter(row => row.pendingLoot && row.characterId === characterId) ?? [];
-  return { trophies, onRoom, monsters, contact, active, fight, view, inventory, cargo, ready, stale, error: error || loadError, cargoError, inventoryError, busy, motionReset, moving: busy && pending?.kind === 'action' && ['move', 'idle'].includes(pending.command.action.type), pending: !!pending && !busy, refresh: () => { void refresh(); },
+    fight();
+  }, [view, busy, pending, stale, active, contact, playerId, contactKey, group]);
+  const trophies = view?.encounters?.filter(row => row.pendingTrophyCharacterIds.includes(characterId)) ?? [];
+  return { trophies, characterId, onRoom, monsters, contact, active, fight, choosingRoster, startFight,
+    declineRoster: () => { if (!sending.current) setRosterOpen(false); }, view, inventory, cargo, ready, stale, error: error || loadError, cargoError, inventoryError, busy, motionReset, moving: busy && pending?.kind === 'action' && ['move', 'idle'].includes(pending.command.action.type), pending: !!pending && !busy, refresh: () => { void refresh(); },
     start: () => { if (!pendingRef.current && !sending.current) void send({ kind: 'start', request: { worldId: operationId(), operationId: operationId() } }); },
     act: (action: WorldAction) => { const current = viewRef.current;
       if (current && !pendingRef.current && !sending.current && !stale) { void send({ kind: 'action', worldId: current.id, command: { operationId: operationId(), expectedRevision: current.revision, action } }); return true; } return false; },

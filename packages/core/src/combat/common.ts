@@ -41,8 +41,9 @@ export function startBattle(b: Battle, random: () => number = Math.random) {
   if (b.status !== 'waiting') throw new Error('Бой уже начался');
   if (b.encounter) {
     const species = worldSpecies[b.encounter.kind];
+    const hp = Math.round(species.hp * (1 + (b.fighters.length - 1) * .5));
     b.fighters.push({ id: 'forest-' + b.encounter.kind, team: 1, npc: true, name: species.name,
-      combatLevel: species.level, hp: species.hp, stats: { maxHp: species.hp, attack: 5 + species.level * 2, defense: species.level, maxEnergy: ENERGY_CAP },
+      combatLevel: species.level, hp, stats: { maxHp: hp, attack: 5 + species.level * 2, defense: species.level, maxEnergy: ENERGY_CAP },
       energy: emptyEnergy(), skillEnergy: 0, guardDefense: 0, inventory: [], cooldowns: {}, skillIds: [...b.fighters[0].skillIds] });
     addLog(b, 'На пути отряда — ' + species.name);
   } else if (b.kind === 'bot') {

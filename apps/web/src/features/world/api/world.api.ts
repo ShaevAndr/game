@@ -1,8 +1,8 @@
-import type { CurrentWorldExpedition, WorldCommand, WorldCommandResult, WorldDeliveryResult, WorldExpeditionView, WorldCargoDocument, CargoImportProof } from '@game/core';
+import type { CurrentWorldExpedition, WorldEncounterRequest, WorldCommand, WorldCommandResult, WorldDeliveryResult, WorldExpeditionView, WorldCargoDocument, CargoImportProof } from '@game/core';
 import { request } from '../../../shared/api/http';
 const deadline = (signal?: AbortSignal) => signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000);
 export const worldApi = {
-  encounter: (id: string, kind: string, revision: number) => request<{ id: string }>(`/world/expeditions/${id}/encounters`, { body: { kind, revision }, signal: deadline() }),
+  encounter: (id: string, body: WorldEncounterRequest) => request<{ id: string }>(`/world/expeditions/${id}/encounters`, { body, signal: deadline() }),
   current: (signal?: AbortSignal) => request<CurrentWorldExpedition>('/world/expeditions/current', { signal: deadline(signal) }),
   get: (worldId: string, signal?: AbortSignal) => request<WorldExpeditionView>(`/world/expeditions/${worldId}`, { signal: deadline(signal) }),
   start: (body: { worldId: string; operationId: string }) => request<WorldCommandResult>('/world/expeditions', { body, signal: AbortSignal.timeout(15000) }),

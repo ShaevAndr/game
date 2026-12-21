@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAction, createCharacter, joinBattle, learnSkill, newBattle, runNpcTurns, seedContent, startBattle, victoryRecipients } from '../src';
+import { applyAction, characterFighter, createCharacter, joinBattle, learnSkill, newBattle, runNpcTurns, seedContent, startBattle, victoryRecipients } from '../src';
 import { fieldWithMatch, match } from './helpers/combat';
 
 function botBattle() {
@@ -55,4 +55,20 @@ test('world encounters use a species opponent and the usual turn engine', () => 
   assert.equal(battle.fighters[0].hp, 140);
   runNpcTurns(battle);
   assert.equal(battle.activeId, hero.id);
+});
+
+test('a world encounter gives each of six heroes a turn against one opponent', () => {
+  const heroes = Array.from({ length: 6 }, (_, index) => createCharacter(`hero-${index}`, `Герой ${index}`, seedContent));
+  const battle = newBattle('test', 'Лесной волк', 'bot', 'on-match', heroes[0], seedContent);
+  battle.encounter = { worldId: 'forest', cellId: '1:2', kind: 'wolf', characterId: heroes[0].id, participantIds: heroes.map(hero => hero.id) };
+  battle.fighters.push(...heroes.slice(1).map(hero => characterFighter(hero, 0, seedContent)));
+  startBattle(battle, () => 0);
+  assert.equal(battle.fighters.find(fighter => fighter.npc)?.hp, 490);
+  for (const hero of heroes) {
+    assert.equal(battle.activeId, hero.id);
+    match(battle);
+    if (battle.activeId === hero.id) applyAction(battle, hero.id, { type: 'end' });
+    runNpcTurns(battle, fieldWithMatch());
+  }
+  assert.equal(battle.activeId, heroes[0].id);
 });
