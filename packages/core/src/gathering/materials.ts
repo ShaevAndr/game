@@ -5,6 +5,8 @@ const material = (id: string, name: string, description: string): Item => ({ id,
 export const gatheringItems: Item[] = [
   material('wolf-fur', 'Волчий мех', 'Тёплый мех лесного волка.'),
   material('wolf-fang', 'Волчий клык', 'Трофей лесного охотника.'),
+  material('trail-stew', 'Походная похлёбка', 'В мире утоляет голод и жажду и облегчает добычу.'),
+  material('herbal-tea', 'Травяной чай', 'В мире возвращает воду и выносливость.'),
   material('roasted-meat', 'Жареное мясо', 'В экспедиции насыщает и помогает тратить меньше сил при добыче.'),
   material('meat', 'Мясо кабана', 'Свежая добыча охотника.'),
   material('ancient-wood', 'Древняя древесина', 'Редкая сердцевина энта.'),

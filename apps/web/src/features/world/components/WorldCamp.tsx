@@ -5,14 +5,16 @@ import type { useWorldControls } from '../model/useWorldControls';
 
 interface Props {
   condition?: WorldCondition;
+  healthBps?: number;
   error: string;
   controls: ReturnType<typeof useWorldControls>;
   onAction: (action: WorldAction) => boolean;
 }
 
-export function WorldCamp({ condition = initialWorldCondition(), error, controls, onAction }: Props) {
+export function WorldCamp({ condition = initialWorldCondition(), healthBps = 10000, error, controls, onAction }: Props) {
   const { amount, campfire, controlsLocked, paused, menu, openCamp } = controls;
   const meters = [
+    { label: 'Здоровье', value: healthBps / 100 },
     { label: 'Сытость', value: condition.satiety },
     { label: 'Вода', value: condition.hydration },
     { label: 'Выносливость', value: condition.stamina },
@@ -40,12 +42,12 @@ export function WorldCamp({ condition = initialWorldCondition(), error, controls
       <button className="ghost" disabled={controlsLocked || paused || !campfire} onClick={() => { if (campfire) openCamp(campfire.position); }}
         title={campfire ? undefined : 'Подойдите к костру'}>К костру</button>
     </div>
-    {menu === 'camp' && campfire && <WorldCampDialog position={campfire.position} condition={condition}
+    {menu === 'camp' && campfire && <WorldCampDialog position={campfire.position} condition={condition} healthBps={healthBps}
       controls={controls} error={error} onAction={onAction}/>}
   </section>;
 }
 
-function WorldCampDialog({ position, condition, controls, error, onAction }: Props & { position: VoxelPosition; condition: WorldCondition }) {
+function WorldCampDialog({ position, condition, healthBps = 10000, controls, error, onAction }: Props & { position: VoxelPosition; condition: WorldCondition }) {
   const { itemName, amount, controlsLocked, setMenu } = controls;
   const [tab, setTab] = useState<'craft' | 'rest'>('craft');
   return <Modal title="Костёр" onClose={() => setMenu(null)}>
@@ -73,8 +75,9 @@ function WorldCampDialog({ position, condition, controls, error, onAction }: Pro
           onClick={() => onAction({ type: 'camp', position, recipeId: recipe.id })}>{recipe.name}</button>
       </article>)}</div>
     </div> : <div id="camp-panel-rest" role="tabpanel" aria-labelledby="camp-tab-rest">
+      <p>Здоровье · {Math.round(healthBps / 100)}%</p>
       <p>Выносливость · {Math.round(condition.stamina)}%</p>
-      <button className="primary" disabled={controlsLocked || condition.stamina >= 100}
+      <button className="primary" disabled={controlsLocked || (condition.stamina >= 100 && healthBps >= 10000)}
         onClick={() => onAction({ type: 'rest', position })}>Отдохнуть</button>
     </div>}
   </Modal>;

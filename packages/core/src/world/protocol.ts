@@ -1,3 +1,4 @@
+import { maxMealHits } from './camp';
 import { PARTY_CAPACITY } from '../parties';
 import { worldCommandSchema } from './config';
 import type { VoxelWorld, WorldOutcome, WorldPosition, WorldMotion } from './types';
@@ -95,7 +96,7 @@ export const worldDeliveryResultSchema = z.object({
   status: z.number().int().min(200).max(499), body: z.union([
     z.object({ worldId: worldIdSchema, operationId: worldIdSchema, revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
       condition: z.object({ satiety: z.number().min(0).max(100), hydration: z.number().min(0).max(100),
-        stamina: z.number().min(0).max(100), mealHits: z.number().int().min(0).max(8) }).strict().optional(),
+        stamina: z.number().min(0).max(100), mealHits: z.number().int().min(0).max(maxMealHits) }).strict().optional(),
       monsters: z.array(z.object({ kind: z.enum(['wolf','boar','golem','ent']), chasing: z.boolean(), contact: z.boolean(),
         position: z.object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite() }) })).optional(),
       motion: z.object({ position: z.object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite() }).strict(), velocity: z.object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite() }).strict(), grounded: z.boolean(), sequence: z.number().int().nonnegative() }).strict().optional(),

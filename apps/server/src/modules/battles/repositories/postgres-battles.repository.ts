@@ -68,6 +68,19 @@ export class PostgresBattlesRepository extends BattlesRepository {
       .limit(1).executeTakeFirst();
     return !!row;
   }
+  async lastWorldHealth(worldId: string, characterId: string, context?: TransactionContext) {
+    const row = await this.db.session(context).selectFrom('battles').select(['id',
+      sql<{ hp: number; stats: { maxHp: number } }>`(
+        SELECT fighter FROM jsonb_array_elements(data->'fighters') fighter
+        WHERE fighter->>'characterId' = ${characterId}
+      )`.as('fighter'),
+      sql<boolean>`coalesce((data->'encounter'->'restedCharacterIds') ? ${characterId}, false)`.as('rested')])
+      .where(sql<boolean>`data->'encounter'->>'worldId' = ${worldId}`)
+      .where(sql<boolean>`data @> ${JSON.stringify({ status: 'finished', fighters: [{ characterId }] })}::jsonb`)
+      .orderBy(sql`coalesce((data->'encounter'->>'order')::integer, 0)`, 'desc')
+      .orderBy(sql`data->>'createdAt'`, 'desc').orderBy('id', 'desc').limit(1).executeTakeFirst();
+    return row && { id: row.id, hp: row.fighter.hp, maxHp: row.fighter.stats.maxHp, rested: row.rested };
+  }
   async encounters(worldId: string, context?: TransactionContext) {
     const rows = await this.db.session(context).selectFrom('battles').select(['id',
       sql<BattleEncounter>`data->'encounter'`.as('encounter'),

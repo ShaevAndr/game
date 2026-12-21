@@ -11,6 +11,8 @@ export abstract class BattlesRepository {
   abstract list(onlineCharacterIds: string[]): Promise<Battle[]>;
   abstract find(id: string): Promise<Battle | undefined>;
   abstract hasActiveCharacter(characterId: string, context?: TransactionContext): Promise<boolean>;
+  abstract lastWorldHealth(worldId: string, characterId: string, context?: TransactionContext):
+    Promise<{ id: string; hp: number; maxHp: number; rested: boolean } | undefined>;
   abstract expired(now: number, limit: number): Promise<string[]>;
   abstract encounters(worldId: string, context?: TransactionContext): Promise<NonNullable<import('@game/core').WorldExpeditionView['encounters']>>;
   abstract create(battle: Battle, context?: TransactionContext): Promise<void>;

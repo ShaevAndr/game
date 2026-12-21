@@ -25,7 +25,7 @@ export function WorldRegion({ world, controls, onInventory }: Props) {
           targetInfo={`${blockType?.name ?? 'Наведи прицел на объект'} · ${blockType?.id === campfireBlock.id ? 'ЛКМ — открыть костёр' : reason || (blockType?.liquid ? 'ПКМ — набрать воду' : 'ЛКМ — бить')}`} targetHp={selectedBlock?.hp ?? null} targetMaxHp={selectedBlock?.maxHp ?? null}
           onSelect={setSelected}
           onHit={hit} onCamp={controls.openCamp} onFill={fill} onBuild={p => { if (!controlsLocked && !paused && canBuild) world.act({ type: 'build', position: p, recipeId }); }} onMove={(frames: WorldInputFrame[]) => isLeader && !controlsLocked && !paused ? world.act({ type: 'move', frames }) : false} onInventory={onInventory}/></Suspense>
-        <WorldCamp condition={view.condition} error={world.error} controls={controls} onAction={world.act}/>
+        <WorldCamp condition={view.condition} healthBps={view.healthBps} error={world.error} controls={controls} onAction={world.act}/>
         <WorldLoadout controls={controls} onInventory={onInventory}/>
         <details className="world-button-controls"><summary>Кнопочное управление</summary><WorldInteraction world={world} controls={controls}/></details>
   </>;

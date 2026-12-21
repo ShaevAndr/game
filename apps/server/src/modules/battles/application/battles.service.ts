@@ -39,6 +39,23 @@ export class BattlesService {
 
   encounters(worldId: string, context?: TransactionContext) { return this.repository.encounters(worldId, context); }
 
+  async worldHealth(worldId: string, characterId: string, context?: TransactionContext) {
+    const last = await this.repository.lastWorldHealth(worldId, characterId, context);
+    if (!last || last.rested) return 10000;
+    return last.hp <= 0 ? 2500 : Math.max(1, Math.min(10000, Math.round(last.hp * 10000 / last.maxHp)));
+  }
+
+  async markWorldRested(worldId: string, characterId: string, context: TransactionContext) {
+    const previous = await this.repository.lastWorldHealth(worldId, characterId, context);
+    if (!previous || previous.rested || previous.hp >= previous.maxHp) return;
+    const row = await this.repository.lock(previous.id, context);
+    const encounter = row?.battle.encounter;
+    if (!row || !encounter || encounter.restedCharacterIds?.includes(characterId)) return;
+    (encounter.restedCharacterIds ??= []).push(characterId);
+    row.battle.version = row.version + 1;
+    await this.repository.save(row.battle, context);
+  }
+
   async encounter(encounter: NonNullable<Battle['encounter']>, context: TransactionContext) {
     await this.repository.lockMatchmaking(context);
     const previous = await this.encounters(encounter.worldId, context);
@@ -53,7 +70,7 @@ export class BattlesService {
     const content = await this.content.get(true);
     const hero = await this.characters.get(encounter.characterId, content, context);
     const battle = newBattle(randomUUID(), worldSpecies[encounter.kind].name, 'bot', 'on-match', hero, content, {}, this.battlefield);
-    battle.encounter = encounter;
+    battle.encounter = { ...encounter, order: previous.length + 1 };
     for (const id of selected) {
       if (id !== hero.id) battle.fighters.push(characterFighter(await this.characters.get(id, content, context), 0, content));
     }
@@ -205,6 +222,10 @@ export class BattlesService {
       const items = await this.inventory.state(character.id, state.content, context);
       const primary = items.inventories.find(inventory => inventory.primary);
       const current = characterFighter(character, fighter.team, state.content);
+      if (state.encounter) {
+        const health = await this.worldHealth(state.encounter.worldId, character.id, context);
+        current.hp = Math.max(1, Math.round(current.stats.maxHp * health / 10000));
+      }
       current.equipment = structuredClone(items.items.filter(item => item.equippedSlot));
       current.backpack = structuredClone(items.items.filter(item => primary && item.inventoryId === primary.id && !item.equippedSlot));
       current.inventory = battleBelt(current.backpack.map(item => ({ itemId: item.itemId, quantity: item.quantity, instanceId: item.id, effects: item.effects })), state.content);

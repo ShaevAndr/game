@@ -34,6 +34,7 @@ test('world screen: rendering, targeting, leader movement, recovery, cargo and m
   let flint = 8, resin = 2; const resources = new Map<string, number>(); let inventoryReads = 0; const movementErrors: string[] = [];
   let world: VoxelWorld | null = null, cargo: WorldCargoDocument[] = [], lostNext = false, hideReceipts = false, offline = false;
   let simulateIdle = true;
+  let healthBps = 10000;
   const epoch = Date.now();
   let timeOffset = 0;
   let encounterBattle: Battle | undefined;
@@ -96,6 +97,7 @@ test('world screen: rendering, targeting, leader movement, recovery, cargo and m
           for (const entry of recipe!.ingredients) resources.set(entry.itemId, (resources.get(entry.itemId) ?? 0) - entry.quantity);
         }
         world = transition.state;
+        if (body.action.type === 'rest') healthBps = 10000;
         if (body.action.type === 'enter') {
           const p = world.location!.position!;
           world.location!.monsters = simulateIdle ? world.location!.monsters?.filter(m => m.kind === 'boar') : [];
@@ -120,7 +122,7 @@ test('world screen: rendering, targeting, leader movement, recovery, cargo and m
     }
     if (path.startsWith('/world/expeditions/') && world) {
       if (offline) return send({ message: 'Сервис мира недоступен' }, 503);
-      return send({ ...worldView(world, actor()), dayStartedAt: epoch, dayClock: { startedAt: epoch, serverTime: Date.now() + timeOffset }, partyRevision: party.revision, ownerFence: 1, leaderPlayerId: party.leaderPlayerId,
+      return send({ ...worldView(world, actor()), healthBps, dayStartedAt: epoch, dayClock: { startedAt: epoch, serverTime: Date.now() + timeOffset }, partyRevision: party.revision, ownerFence: 1, leaderPlayerId: party.leaderPlayerId,
         members: party.members.map(({ playerId, characterId, membershipId }) => ({ playerId, characterId, membershipId })) });
     }
     return send({ message: `Unhandled test endpoint: ${path}` }, 404);
@@ -457,7 +459,8 @@ test('world screen: rendering, targeting, leader movement, recovery, cargo and m
     party.leaderPlayerId = account.id;
     party.revision++;
     world!.location!.monsters = [];
-    world!.location!.conditions = { [character.id]: { satiety: 30, hydration: 20, stamina: 15, mealHits: 0 } };
+    healthBps = 2500;
+    world!.location!.conditions = { [character.id]: { satiety: 30, hydration: 20, stamina: 100, mealHits: 0 } };
     const campRegion = world!.regions.find(entry => entry.cellId === world!.location!.cellId)!;
     const campPosition = worldVoxel(world!.location!.position!);
     campPosition.z += 2;
@@ -489,9 +492,13 @@ test('world screen: rendering, targeting, leader movement, recovery, cargo and m
     await camp.getByRole('tab', { name: 'Крафт' }).waitFor();
     await camp.getByRole('button', { name: 'Жареное мясо', exact: true }).click();
     await received('Жареное мясо ×1').waitFor({ state: 'attached' });
+    await camp.getByRole('heading', { name: 'Походная похлёбка', exact: true }).waitFor();
+    await camp.getByRole('heading', { name: 'Травяной чай', exact: true }).waitFor();
     await camp.getByRole('tab', { name: 'Отдых' }).click();
+    await camp.getByText('Здоровье · 25%', { exact: true }).waitFor();
     await camp.getByRole('button', { name: 'Отдохнуть' }).click();
     await camp.getByText('Выносливость · 100%', { exact: true }).waitFor();
+    await camp.getByText('Здоровье · 100%', { exact: true }).waitFor();
     await camp.getByRole('button', { name: /Закрыть/ }).click();
     await page.getByRole('button', { name: 'Съесть жареное мясо · 1', exact: true }).click();
     await page.getByText(/ещё 8 ударов/).waitFor();

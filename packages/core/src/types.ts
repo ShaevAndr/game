@@ -162,6 +162,8 @@ export interface BattleEncounter {
   kind: import('./world/monsters').Species;
   characterId: string;
   participantIds?: string[];
+  order?: number;
+  restedCharacterIds?: string[];
   partyCharacterIds?: string[];
   pendingTrophyCharacterIds?: string[];
   /** A pending trophy on a solo encounter saved before group encounters. */

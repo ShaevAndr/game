@@ -139,6 +139,8 @@ test('main server admits world commands against current parties and canonical re
       await call(a.token, `${path}/actions`, { operationId: randomUUID(), expectedRevision: request.revision, action: { type: 'leave' } }, 409);
       await call(a.token, '/battles/' + first.id + '/actions', { characterId: a.hero.id, version: battle.version, action: { type: 'surrender' } });
       assert.equal((await start()).id, first.id);
+      assert.equal((await state(a)).healthBps, 2500);
+      assert.equal((await state(b)).healthBps, 10000);
       assert.deepEqual((await state()).location?.position, initial.location?.position);
     });
 
@@ -177,6 +179,8 @@ test('main server admits world commands against current parties and canonical re
       let battle = await call<Battle>(b.token, room);
       assert.deepEqual(battle.fighters.filter(f => !f.npc).map(f => f.characterId).sort(), [...participantIds].sort());
       assert.equal(battle.fighters.find(fighter => fighter.npc)?.stats.maxHp, 490);
+      const leader = battle.fighters.find(fighter => fighter.characterId === a.hero.id)!;
+      assert.ok(leader.hp <= Math.round(leader.stats.maxHp / 4), 'injuries from the previous encounter carry over');
       assert.equal((await state(b)).encounters?.find(row => row.active)?.id, battle.id);
       for (const member of [a, b, ...additional]) {
         const arena = await call<{ activeBattleId: string }>(member.token, '/battles/arena/' + member.hero.id);
@@ -385,9 +389,13 @@ test('main server admits world commands against current parties and canonical re
         const revision = record.state.revision++;
         await repository.save(record.state, revision, context);
       });
-      const leaderBefore = (await state(a)).condition;
-      await act({ type: 'rest', position });
-      assert.equal((await state(b)).condition?.stamina, 100);
+      const leaderBefore = await state(a);
+      assert.equal((await state(b)).healthBps, 2500);
+      const restRequest = { operationId: randomUUID(), expectedRevision: (await state(b)).revision, action: { type: 'rest', position } };
+      const rested = await call(b.token, `${path}/actions`, restRequest);
+      const restedView = await state(b);
+      assert.equal(restedView.condition?.stamina, 100);
+      assert.equal(restedView.healthBps, 10000);
       await act({ type: 'supply', recipeId: 'eat-roast' });
       assert.equal((await state(b)).condition?.mealHits, 8);
       const flask = await amount('clay-flask');
@@ -395,8 +403,41 @@ test('main server admits world commands against current parties and canonical re
       assert.equal((await state(b)).condition?.hydration, 100);
       await act({ type: 'collect' });
       assert.equal(await amount('clay-flask'), flask + 1);
-      assert.deepEqual((await state(a)).condition, leaderBefore);
+      const other = await state(a);
+      assert.deepEqual(other.condition, leaderBefore.condition);
+      assert.equal(other.healthBps, leaderBefore.healthBps);
+      for (const [itemId, quantity] of [['meat', 1], ['healing-herb', 2], ['water-flask', 2]] as const)
+        await service.receive(b.hero.id, itemId, quantity, randomUUID());
+      await act({ type: 'camp', position, recipeId: 'cook-trail-stew' });
+      await act({ type: 'camp', position, recipeId: 'brew-herbal-tea' });
+      await act({ type: 'collect' });
+      assert.equal(await amount('trail-stew'), 1);
+      assert.equal(await amount('herbal-tea'), 1);
+      await act({ type: 'supply', recipeId: 'eat-trail-stew' });
+      assert.equal((await state(b)).condition?.mealHits, 12);
+      assert.equal((await state(b)).condition?.satiety, 100);
       assert.equal((await state(b)).region!.blocks.find(block => JSON.stringify(block.position) === JSON.stringify(position))?.blockId, 'campfire');
+
+      await world!.get(WorldTransactions).run(async context => {
+        const repository = world!.get(WorldRepository), record = (await repository.load(worldId, context))!;
+        const location = record.state.location!;
+        location.monsters = [{ kind: 'ent', position: { ...location.position! }, chasing: true, contact: true }];
+        const revision = record.state.revision++;
+        await repository.save(record.state, revision, context);
+      });
+      const snapshot = await state(a);
+      const { id } = await call<{ id: string }>(a.token, `${path}/encounters`, {
+        kind: 'ent', revision: snapshot.revision, partyRevision: snapshot.partyRevision, participantIds: [a.hero.id, b.hero.id],
+      });
+      let battle = await call<Battle>(a.token, '/battles/' + id);
+      const companion = battle.fighters.find(fighter => fighter.characterId === b.hero.id)!;
+      assert.ok(companion.hp > companion.stats.maxHp / 2, 'the rested hero enters with recovered health');
+      for (const member of [a, b]) if (battle.status === 'active' && battle.fighters.some(f => f.characterId === member.hero.id && f.hp > 0)) {
+        battle = await call<Battle>(member.token, `/battles/${id}/actions`, { characterId: member.hero.id, version: battle.version, action: { type: 'surrender' } });
+      }
+      assert.equal((await state(b)).healthBps, 2500);
+      assert.deepEqual(await call(b.token, `${path}/actions`, restRequest), rested);
+      assert.equal((await state(b)).healthBps, 2500, 'an old receipt cannot heal injuries incurred after it');
     });
 
     await t.test('two canonical axes work by class; leadership changes preserve the altered world', async () => {

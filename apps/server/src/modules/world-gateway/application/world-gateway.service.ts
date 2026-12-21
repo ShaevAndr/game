@@ -115,9 +115,10 @@ export class WorldGatewayService implements OnModuleInit, OnModuleDestroy {
       return identity(party, session);
     });
     await access(); await this.drain(worldId);
-    const snapshot = await this.remote.read(worldId, await access()) as WorldExpeditionView;
-    const encounters = await this.battles.encounters(worldId);
-    return { ...snapshot, encounters, dayClock: { startedAt: snapshot.dayStartedAt ?? 0, serverTime: Date.now() } };
+    const actor = await access();
+    const snapshot = await this.remote.read(worldId, actor) as WorldExpeditionView;
+    const [encounters, healthBps] = await Promise.all([this.battles.encounters(worldId), this.battles.worldHealth(worldId, actor.characterId)]);
+    return { ...snapshot, encounters, healthBps, dayClock: { startedAt: snapshot.dayStartedAt ?? 0, serverTime: Date.now() } };
   }
   async encounter(session: AccountSession, worldId: string, raw: unknown) {
     const { kind, revision, partyRevision, participantIds } = publicWorldEncounterSchema.parse(raw);
@@ -192,6 +193,8 @@ export class WorldGatewayService implements OnModuleInit, OnModuleDestroy {
             await this.inventory.finishWorldRecipe(recipePermit, result.status < 400 && 'outcome' in result.body && result.body.outcome.success, content!, context);
           if (payload.kind === 'action' && payload.request.tool)
             await this.inventory.releaseWorldTool(entry.delivery.id, payload.request.tool.ownerCharacterId, context);
+          if (payload.kind === 'action' && payload.request.command.action.type === 'rest' && result.status < 400 && 'outcome' in result.body && result.body.outcome.success)
+            await this.battles.markWorldRested(worldId, payload.request.actor.characterId, context);
           await this.journal.complete(entry, result, context);
           const party = payload.party;
           const accounts = new Set([...(party?.members.map(member => member.playerId) ?? []), ...(entry.playerId ? [entry.playerId] : [])]);

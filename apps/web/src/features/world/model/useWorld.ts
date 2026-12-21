@@ -43,7 +43,7 @@ export function useWorld(playerId: string, characterId: string, party: Party | n
         if (live()) {
           if (next?.dayClock) setClock({ ...next.dayClock, worldId: next.id, receivedAt: monotonicEpoch() });
           else setClock(null);
-          setView(previous => previous?.id === next?.id && previous?.revision === next?.revision && previous?.partyRevision === next?.partyRevision && JSON.stringify(previous?.encounters) === JSON.stringify(next?.encounters) ? previous : next);
+          setView(previous => previous?.id === next?.id && previous?.revision === next?.revision && previous?.partyRevision === next?.partyRevision && previous?.healthBps === next?.healthBps && JSON.stringify(previous?.encounters) === JSON.stringify(next?.encounters) ? previous : next);
           setStale(current.state === 'closing'); setLoadError(''); setReady(true);
         }
       } catch (reason) {

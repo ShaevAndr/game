@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  advanceMonsters, applyWorldCommand, worldDaylight, worldDayDurationMs, findWorldRecipe, canStandInWorld, worldVoxel, createVoxelWorld, defaultWorldSettings, generateWorldMap,
+  applySupply, effortForHit, supplyRecipes, advanceMonsters, applyWorldCommand, worldDaylight, worldDayDurationMs, findWorldRecipe, canStandInWorld, worldVoxel, createVoxelWorld, defaultWorldSettings, generateWorldMap,
   generateWorldRegion, initialWorldCatalog, itemDefinitionSchema, seedContent, validateWorldCatalog,
   resolveWorldTool, voxelNeighbors, insideRegion, worldBlockAt, worldCommandSchema, worldRegionSolid, worldSettingsSchema, worldView, writeWorldBlock, waterFillingRecipe,
   type InventoryState, type ItemDefinition, type VoxelPosition, type VoxelWorld, type WorldAction, type WorldActor, type WorldMonster, type WorldRecipePermit, type WorldTool,
@@ -662,4 +662,18 @@ test('a torch uses the building reserve and lights can be placed in existing sna
   const next = applyWorldCommand(state, request, actor, undefined, undefined, permit).state;
   assert.equal(worldBlockAt(currentRegion(next), position), 'torch');
   assert.ok(worldView(next, actor).region?.palette.some(block => block.id === 'torch'));
+});
+
+test('trail stew and tea restore different reserves and the meal bonus never stacks', () => {
+  const condition = { satiety: 12, hydration: 20, stamina: 15, mealHits: 0 };
+  applySupply(condition, supplyRecipes.find(recipe => recipe.id === 'eat-trail-stew')!);
+  assert.deepEqual(condition, { satiety: 77, hydration: 45, stamina: 45, mealHits: 12 });
+  for (let hit = 0; hit < 12; hit++) effortForHit(condition);
+  assert.equal(condition.stamina, 21);
+  assert.equal(condition.mealHits, 0);
+  applySupply(condition, supplyRecipes.find(recipe => recipe.id === 'drink-herbal-tea')!);
+  assert.deepEqual(condition, { satiety: 53, hydration: 69, stamina: 51, mealHits: 0 });
+  for (let meal = 0; meal < 2; meal++) applySupply(condition, supplyRecipes.find(recipe => recipe.id === 'eat-trail-stew')!);
+  assert.equal(condition.mealHits, 12);
+  assert.equal(condition.satiety, 100);
 });
