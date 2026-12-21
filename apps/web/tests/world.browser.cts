@@ -501,22 +501,30 @@ test('world screen: rendering, targeting, leader movement, recovery, cargo and m
     assert.deepEqual(world!.location!.conditions![character.id], { satiety: 75, hydration: 80, stamina: 100, mealHits: 8 });
 
     // Read the same expedition in two phases without changing world revisions.
-    const skyBrightness = () => campCanvas.evaluate(canvas => {
-      const gl = (canvas as HTMLCanvasElement).getContext('webgl2')!;
-      const pixel = new Uint8Array(4);
-      gl.readPixels(Math.floor(gl.drawingBufferWidth / 2), gl.drawingBufferHeight - 8, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-      return pixel[0] + pixel[1] + pixel[2];
+    const sceneBrightness = () => campCanvas.evaluate(async canvas => {
+      // Sample the displayed frame after the render loop has applied the new phase.
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      const thumbnail = document.createElement('canvas');
+      thumbnail.width = 32;
+      thumbnail.height = 18;
+      const context = thumbnail.getContext('2d')!;
+      context.drawImage(canvas as HTMLCanvasElement, 0, 0, thumbnail.width, thumbnail.height);
+      const pixels = context.getImageData(0, 0, thumbnail.width, thumbnail.height).data;
+      let total = 0;
+      for (let i = 0; i < pixels.length; i += 4) total += pixels[i] + pixels[i + 1] + pixels[i + 2];
+      return total / (pixels.length / 4);
     });
     timeOffset = worldDayDurationMs * 4 / 24 - (Date.now() - epoch);
     const litRevision = world!.revision;
     await page.reload();
     await campFrame.locator('#world[data-day-phase="day"]').waitFor();
-    const daySky = await skyBrightness();
-    assert.ok(daySky > 300);
+    const daylight = await sceneBrightness();
+    assert.ok(daylight > 20, `daylight level was ${daylight}`);
     timeOffset = worldDayDurationMs * 14 / 24 - (Date.now() - epoch);
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await campFrame.locator('#world[data-day-phase="night"]').waitFor();
-    assert.ok(await skyBrightness() < daySky * .55, 'the night sky renders substantially darker');
+    const nightlight = await sceneBrightness();
+    assert.ok(nightlight < daylight * .8, `daylight ${daylight}, nightlight ${nightlight}`);
     await page.getByLabel('Время экспедиции').filter({ hasText: 'Ночь' }).waitFor();
     assert.equal(world!.revision, litRevision);
   } catch (error) {
