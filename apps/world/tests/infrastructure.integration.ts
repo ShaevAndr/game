@@ -205,8 +205,12 @@ test('PostgreSQL world service: process restart, concurrent commands, atomic rol
       await act(makeCommand(current.revision + 1, { type: 'enter' }));
     });
 
-    await t.test('idle time and creature positions persist without changing party motion', async () => {
+    await t.test('idle time, creature positions and the guard post persist without changing party motion', async () => {
       const before = await state();
+      const savedRegion = async () => (await owner!.query('SELECT data FROM world.regions WHERE world_id=$1', [worldId])).rows[0].data;
+      const post = (await savedRegion()).golemGuardPost;
+      assert.ok(post);
+      assert.equal('golemGuardPost' in before.region!, false);
       const request = { ...makeCommand(before.revision, { type: 'idle' }), movement: { usedAt: Date.now() } };
       const tick = await act(request);
       const after = await state();
@@ -218,6 +222,7 @@ test('PostgreSQL world service: process restart, concurrent commands, atomic rol
       await stop(child); child = await start(restricted.toString());
       assert.deepEqual(await act(request), tick);
       assert.deepEqual(await state(), after);
+      assert.deepEqual((await savedRegion()).golemGuardPost, post);
       const tooSoon = { ...makeCommand(after.revision, { type: 'idle' }), movement: { usedAt: request.movement.usedAt + 1 } };
       assert.equal((await act(tooSoon)).revision, after.revision);
     });

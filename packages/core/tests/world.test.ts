@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {
   advanceMonsters, applyWorldCommand, canStandInWorld, worldVoxel, createVoxelWorld, defaultWorldSettings, generateWorldMap,
   generateWorldRegion, initialWorldCatalog, itemDefinitionSchema, seedContent, validateWorldCatalog,
-  resolveWorldTool, worldBlockAt, worldCommandSchema, worldRegionSolid, worldSettingsSchema, worldView, writeWorldBlock, waterFillingRecipe,
-  type InventoryState, type ItemDefinition, type VoxelPosition, type VoxelWorld, type WorldAction, type WorldActor, type WorldRecipePermit, type WorldTool,
+  resolveWorldTool, voxelNeighbors, insideRegion, worldBlockAt, worldCommandSchema, worldRegionSolid, worldSettingsSchema, worldView, writeWorldBlock, waterFillingRecipe,
+  type InventoryState, type ItemDefinition, type VoxelPosition, type VoxelWorld, type WorldAction, type WorldActor, type WorldMonster, type WorldRecipePermit, type WorldTool,
 } from '../src';
 
 const actor: WorldActor = { playerId: 'player', characterId: 'hero', partyId: 'party', membershipId: 'membership', isLeader: true };
@@ -490,4 +490,85 @@ test('idle ticks let a wolf reach a stationary hero around a wall', () => {
   assert.equal('monsterClock' in worldView(world, actor).location!, false);
   const left = command(world, { type: 'leave' }).state;
   assert.deepEqual(currentRegion(left).monsters, world.location!.monsters);
+});
+
+test('new forest regions place each creature in its habitat and retain existing populations', () => {
+  for (const seed of [0, 7, 48, 1234]) {
+    const start = createVoxelWorld({ id: 'forest', partyId: actor.partyId, seed, catalog: initialWorldCatalog,
+      settings: defaultWorldSettings, items: seedContent.items, gatherers: gatherers() });
+    const world = command(start, { type: 'enter' }).state;
+    const region = currentRegion(world);
+    const monsters = world.location!.monsters!;
+    assert.equal(monsters.length, 4);
+    assert.deepEqual(monsters, command(start, { type: 'enter' }).state.location!.monsters);
+    const { blockSizeMeters: scale } = world.settings;
+    const { size } = region;
+    const trunkColumns: VoxelPosition[] = [];
+    for (let x = 0; x < size.x; x++) for (let z = 0; z < size.z; z++) {
+      for (let y = 0; y < size.y; y++) {
+        if (!['oak-trunk', 'pine-trunk'].includes(worldBlockAt(region, { x, y, z }) ?? '')) continue;
+        trunkColumns.push({ x: x + .5, y, z: z + .5 });
+        break;
+      }
+    }
+    for (const { kind, position } of monsters) {
+      const feet = worldVoxel(position);
+      const surface = worldBlockAt(region, { ...feet, y: feet.y - 1 });
+      assert.ok(canStandInWorld(region, feet));
+      if (kind === 'golem') {
+        assert.ok(surface === 'granite' || surface === 'snow');
+        assert.deepEqual(region.golemGuardPost, position);
+        const deposit = Array.from({ length: 7 ** 3 }, (_, i) => ({
+          x: feet.x + i % 7 - 3,
+          y: feet.y + Math.floor(i / 49) - 3,
+          z: feet.z + Math.floor(i / 7) % 7 - 3,
+        })).some(voxel => {
+          if (!insideRegion(region, voxel)
+            || Math.hypot(voxel.x + .5 - position.x, voxel.y + .5 - position.y, voxel.z + .5 - position.z) * scale > 1.5) return false;
+          const block = worldBlockAt(region, voxel);
+          return (block === 'granite' || block === 'copper-vein')
+            && voxelNeighbors(voxel).some(face => insideRegion(region, face) && worldBlockAt(region, face) === null);
+        });
+        assert.ok(deposit, 'the golem has a deposit exposed to air next to its post');
+      } else {
+        const gaps = trunkColumns.map(tree => Math.hypot(tree.x - position.x, tree.z - position.z) * scale);
+        const count = gaps.filter(gap => gap <= 3).length;
+        assert.equal(surface, 'grass');
+        if (kind === 'wolf') assert.ok(count <= 2 && gaps.every(gap => gap > 1.5));
+        if (kind === 'boar') assert.ok(count >= 2);
+        if (kind === 'ent') assert.ok(count >= 4);
+      }
+    }
+
+    const left = command(world, { type: 'leave' }).state;
+    // Snapshots created before guard posts were introduced keep their occupants.
+    delete currentRegion(left).golemGuardPost;
+    const reopened = command(left, { type: 'enter' }).state;
+    assert.deepEqual(reopened.location!.monsters!.map(mob => mob.position), monsters.map(mob => mob.position));
+    assert.equal(currentRegion(reopened).golemGuardPost, undefined);
+  }
+  assert.ok(enter().location!.monsters!.every(mob => mob.kind === 'wolf'), 'flat treeless worlds have no fabricated habitats');
+});
+
+test('the mountain golem abandons pursuit at the edge and returns to its post', () => {
+  const region = currentRegion(enter());
+  const post = { x: 6.5, y: 6, z: 8.5 };
+  region.golemGuardPost = post;
+  for (let x = 3; x <= 14; x++) for (let z = 4; z <= 12; z++) {
+    for (let y = 5; y <= 9; y++) writeWorldBlock(region, { x, y, z }, y === 5 ? 'granite' : null);
+  }
+  const golem: WorldMonster = { kind: 'golem', position: { ...post }, contact: false, chasing: false };
+  for (let step = 1; step <= 3; step++) {
+    advanceMonsters(region, [golem], { ...post, x: post.x + 3 + step }, .5, step);
+    assert.ok(golem.chasing);
+    assert.equal(golem.position.x, post.x + step);
+  }
+  for (let step = 4; step <= 6; step++) {
+    advanceMonsters(region, [golem], { ...post, x: post.x + 6.1 }, .5, step);
+    assert.equal(golem.chasing, false);
+    assert.equal(golem.contact, false);
+    assert.equal(golem.position.x, post.x + 6 - step);
+  }
+  advanceMonsters(region, [golem], { ...post, x: post.x + 7 }, .5, 8);
+  assert.deepEqual(golem.position, post);
 });

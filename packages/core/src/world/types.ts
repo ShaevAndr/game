@@ -42,6 +42,7 @@ export interface WorldRegion {
   cellId: string; seed: number; revision: number;
   size: VoxelPosition; chunkSize: VoxelPosition; spawn: VoxelPosition; chunks: VoxelChunk[];
   monsters?: import('./monsters').WorldMonster[];
+  golemGuardPost?: WorldPosition;
   liquidBlockIds?: string[];
   blockHealth?: Record<string, { hp: number; maxHp: number }>;
   lastHitAt?: Record<string, number>;

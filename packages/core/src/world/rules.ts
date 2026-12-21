@@ -97,7 +97,13 @@ export function applyWorldCommand(input: VoxelWorld, rawCommand: WorldCommand, a
       state.regions.push(region);
     }
     location.position = findWorldEntry(region, state.settings.blockSizeMeters);
-    region.monsters ??= populateRegion(region, location.position, state.settings.blockSizeMeters);
+    if (!region.monsters) {
+      const cell = state.map.find(entry => entry.id === region.cellId)!;
+      const biome = state.catalog.biomes.find(entry => entry.id === cell.biomeId)!;
+      const population = populateRegion(region, biome, state.catalog, location.position, state.settings.blockSizeMeters);
+      region.monsters = population.monsters;
+      if (population.golemGuardPost) region.golemGuardPost = population.golemGuardPost;
+    }
     location.monsters = structuredClone(region.monsters);
     advanceMonsters(region, location.monsters, location.position, state.settings.blockSizeMeters);
     location.motion = createWorldMotion(location.position, worldRegionSolid(region), state.settings.blockSizeMeters);
