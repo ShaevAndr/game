@@ -88,6 +88,7 @@ export function useWorld(playerId: string, characterId: string, party: Party | n
     // Persist before sending: an uncertain network result must retain the same operation ID.
     try { sessionStorage.setItem(key, JSON.stringify(command)); } catch { setError('Не удалось сохранить действие в браузере. Проверьте доступ к хранилищу.'); return; }
     let motionApplied = false;
+    const idle = command.kind === 'action' && command.command.action.type === 'idle';
     const moving = command.kind === 'action' && command.command.action.type === 'move';
     sending.current = true; pendingRef.current = command; setPending(command); setBusy(true); setError('');
     sequence.current++;
@@ -97,7 +98,7 @@ export function useWorld(playerId: string, characterId: string, party: Party | n
         const result = command.kind === 'start' ? await worldApi.start(command.request) : await worldApi.execute(command.worldId, command.command);
         if (mounted.current) {
           report(result);
-          if (moving && result.motion) {
+          if ((moving || idle) && result.motion) {
             const current = viewRef.current;
             if (current?.id === result.worldId && result.revision >= current.revision && current.location) {
               const { position, ...motion } = result.motion;
@@ -109,7 +110,7 @@ export function useWorld(playerId: string, characterId: string, party: Party | n
       }
       if (mounted.current) finish(command);
       else sessionStorage.removeItem(key);
-      if (!moving) void changed.current().catch(() => {});
+      if (!moving && !idle) void changed.current().catch(() => {});
     } catch (reason) {
       if (reason instanceof ApiError && reason.status < 500) {
         if (mounted.current) { finish(command); if (moving) setMotionReset(value => value + 1); } else sessionStorage.removeItem(key);
@@ -151,7 +152,7 @@ export function useWorld(playerId: string, characterId: string, party: Party | n
     void fight();
   }, [view, busy, pending, stale, active, contact, playerId]);
   const trophies = view?.encounters?.filter(row => row.pendingLoot && row.characterId === characterId) ?? [];
-  return { trophies, onRoom, monsters, contact, active, fight, view, inventory, cargo, ready, stale, error: error || loadError, cargoError, inventoryError, busy, motionReset, moving: busy && pending?.kind === 'action' && pending.command.action.type === 'move', pending: !!pending && !busy, refresh: () => { void refresh(); },
+  return { trophies, onRoom, monsters, contact, active, fight, view, inventory, cargo, ready, stale, error: error || loadError, cargoError, inventoryError, busy, motionReset, moving: busy && pending?.kind === 'action' && ['move', 'idle'].includes(pending.command.action.type), pending: !!pending && !busy, refresh: () => { void refresh(); },
     start: () => { if (!pendingRef.current && !sending.current) void send({ kind: 'start', request: { worldId: operationId(), operationId: operationId() } }); },
     act: (action: WorldAction) => { const current = viewRef.current;
       if (current && !pendingRef.current && !sending.current && !stale) { void send({ kind: 'action', worldId: current.id, command: { operationId: operationId(), expectedRevision: current.revision, action } }); return true; } return false; },

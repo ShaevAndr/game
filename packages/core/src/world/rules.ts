@@ -1,4 +1,4 @@
-import { populateRegion, advanceMonsters } from './monsters';
+import { populateRegion, advanceMonsters, worldMonsterStepMs } from './monsters';
 import { applyWorldMovement, createWorldMotion, findWorldEntry, worldRegionSolid, worldBodyCollides, worldBodyIntersects, worldBodyGrounded, worldBlockVisible, worldSpawnPosition } from './movement';
 import { validateWorldRecipePermit, waterFillingRecipe, worldBuildingRecipes } from './building';
 import type { ItemDefinition } from '../items';
@@ -99,23 +99,34 @@ export function applyWorldCommand(input: VoxelWorld, rawCommand: WorldCommand, a
     location.position = findWorldEntry(region, state.settings.blockSizeMeters);
     region.monsters ??= populateRegion(region, location.position, state.settings.blockSizeMeters);
     location.monsters = structuredClone(region.monsters);
-    advanceMonsters(region, location.monsters, location.position, state.settings.blockSizeMeters, 0, 0);
+    advanceMonsters(region, location.monsters, location.position, state.settings.blockSizeMeters);
     location.motion = createWorldMotion(location.position, worldRegionSolid(region), state.settings.blockSizeMeters);
   } else if (action.type === 'leave') {
     if (!location.position) throw new Error('Отряд уже находится на макрокарте');
     const region = state.regions.find(entry => entry.cellId === location.cellId)!;
-    if (location.motion?.sequence) { region.monsters = location.monsters; region.revision++; }
+    if (location.monsterClock || location.motion?.sequence) { region.monsters = location.monsters; region.revision++; }
+    delete location.monsterClock;
     delete location.monsters;
     location.position = null; delete location.motion;
   } else {
     const position = location.position;
     const region = state.regions.find(entry => entry.cellId === location.cellId);
     if (!position || !region) throw new Error('Сначала войдите на участок');
-    if (action.type === 'move') {
-      if (!movement) throw new Error('Нужен серверный допуск движения');
-      const next = applyWorldMovement(region, position, location.motion, action.frames, state.settings.blockSizeMeters, movement.usedAt);
-      location.position = next.position; location.motion = next.motion;
-      advanceMonsters(region, location.monsters ?? [], next.position, state.settings.blockSizeMeters, next.motion.sequence, action.frames.length);
+    if (action.type === 'move' || action.type === 'idle') {
+      if (!movement || !Number.isSafeInteger(movement.usedAt) || movement.usedAt < 0) throw new Error('Нужен серверный допуск движения');
+      const scale = state.settings.blockSizeMeters;
+      if (action.type === 'move') {
+        const next = applyWorldMovement(region, position, location.motion, action.frames, scale, movement.usedAt);
+        location.position = next.position; location.motion = next.motion;
+      }
+      const clock = location.monsterClock;
+      const canStep = !clock || movement.usedAt - clock.at >= worldMonsterStepMs;
+      if (action.type === 'idle' && !canStep) return { state: input, outcome };
+      if (location.monsters?.length) {
+        const step = canStep ? ((clock?.step ?? 0) + 1) % 16 : undefined;
+        if (step !== undefined) location.monsterClock = { at: movement.usedAt, step };
+        advanceMonsters(region, location.monsters, location.position!, scale, step);
+      }
     } else if (action.type === 'build') {
       const recipe = worldBuildingRecipes.find(entry => entry.id === action.recipeId), p = action.position;
       if (!recipe) throw new Error('Неизвестная постройка');
@@ -175,7 +186,7 @@ export function applyWorldCommand(input: VoxelWorld, rawCommand: WorldCommand, a
       }
     }
     if (action.type === 'build' || action.type === 'harvest')
-      advanceMonsters(region, location.monsters ?? [], position, state.settings.blockSizeMeters, 0, 0);
+      advanceMonsters(region, location.monsters ?? [], position, state.settings.blockSizeMeters);
   }
   state.revision++;
   return { state, outcome };

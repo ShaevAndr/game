@@ -85,16 +85,25 @@ export function worldBlockReachable(p: WorldPosition, target: VoxelPosition, sca
   const distance = Math.hypot(...axes.map(axis => Math.max(target[axis] - eye[axis], 0, eye[axis] - target[axis] - 1)));
   return distance * scale <= worldMovementRules.reachMeters + epsilon;
 }
-export function worldBlockVisible(region: WorldRegion, p: WorldPosition, target: VoxelPosition, scale: number) {
-  if (!worldBlockReachable(p, target, scale)) return false;
-  const eye = { x: p.x, y: p.y + worldMovementRules.heightMeters / scale * .9, z: p.z }, end = { x: target.x + .5, y: target.y + .5, z: target.z + .5 };
-  const steps = Math.ceil(Math.hypot(end.x - eye.x, end.y - eye.y, end.z - eye.z) / .1);
+export function worldLineOfSight(region: WorldRegion, from: WorldPosition, to: WorldPosition) {
+  const end = worldVoxel(to);
+  const steps = Math.ceil(Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) / .1);
   for (let i = 0; i < steps; i++) {
-    const t = i / steps, voxel = worldVoxel({ x: eye.x + (end.x - eye.x) * t, y: eye.y + (end.y - eye.y) * t, z: eye.z + (end.z - eye.z) * t });
-    if (axes.every(axis => voxel[axis] === target[axis])) return true;
+    const t = i / steps;
+    const voxel = worldVoxel({
+      x: from.x + (to.x - from.x) * t,
+      y: from.y + (to.y - from.y) * t,
+      z: from.z + (to.z - from.z) * t,
+    });
+    if (axes.every(axis => voxel[axis] === end[axis])) return true;
     if (worldVoxelSolid(region, voxel)) return false;
   }
   return true;
+}
+export function worldBlockVisible(region: WorldRegion, p: WorldPosition, target: VoxelPosition, scale: number) {
+  return worldBlockReachable(p, target, scale) && worldLineOfSight(region,
+    { ...p, y: p.y + worldMovementRules.heightMeters / scale * .9 },
+    { x: target.x + .5, y: target.y + .5, z: target.z + .5 });
 }
 export function findWorldEntry(region: WorldRegion, scale: number, near: WorldPosition = worldSpawnPosition(region.spawn)): WorldPosition {
   const solid = worldRegionSolid(region), origin = near;

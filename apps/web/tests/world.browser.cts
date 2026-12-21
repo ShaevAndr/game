@@ -33,6 +33,7 @@ test('world screen: rendering, targeting, leader movement, recovery, cargo and m
   const shovel = randomUUID(), axe = randomUUID(), pickaxe = randomUUID(), bag = randomUUID();
   let flint = 8, resin = 2; const resources = new Map<string, number>(); let inventoryReads = 0; const movementErrors: string[] = [];
   let world: VoxelWorld | null = null, cargo: WorldCargoDocument[] = [], lostNext = false, hideReceipts = false, offline = false;
+  let simulateIdle = true;
   const receipts = new Map<string, WorldCommandResult>(), actions: WorldCommand[] = [], errors: string[] = [];
   const screenshotDir = process.env.WORLD_UI_SCREENSHOT_DIR;
   await context.addInitScript(() => sessionStorage.setItem('game-session-token', 'browser-fixture'));
@@ -67,15 +68,20 @@ test('world screen: rendering, targeting, leader movement, recovery, cargo and m
     if (path.includes('/operations/')) { const receipt = receipts.get(path.split('/').at(-1)!);
       return send({ state: receipt && !hideReceipts ? 'complete' : 'pending', result: receipt && !hideReceipts ? { status: 201, body: receipt } : null }); }
     if (path.endsWith('/actions') && world) {
+      const animation = body.action.type === 'move' || body.action.type === 'idle';
       actions.push(body); const previous = receipts.get(body.operationId); if (previous) return send(previous, 201);
       try {
         const recipe = body.action.type === 'build' ? findWorldRecipe(body.action.recipeId) : body.action.type === 'fill' ? waterFillingRecipe : undefined;
         if (body.action.type === 'fill' && !resources.get('clay-flask')) return send({ message: 'Нужна пустая фляга' }, 400);
-        const transition = applyWorldCommand(world, body, actor(), body.action.type === 'harvest' ? { power: 25, usedAt: Date.now(), instanceId: body.action.toolInstanceId, ownerCharacterId: character.id, toolClassId: body.action.toolInstanceId === shovel ? 'shovel' : body.action.toolInstanceId === pickaxe ? 'pickaxe' : 'axe' } : undefined, () => true, recipe ? { ownerCharacterId: character.id, recipeId: recipe.id, materials: recipe.ingredients.map(cost => ({ ...cost, instanceId: randomUUID(), reservationId: randomUUID() })) } : undefined, body.action.type === 'move' ? { usedAt: Date.now() } : undefined);
+        const transition = applyWorldCommand(world, body, actor(), body.action.type === 'harvest' ? { power: 25, usedAt: Date.now(), instanceId: body.action.toolInstanceId, ownerCharacterId: character.id, toolClassId: body.action.toolInstanceId === shovel ? 'shovel' : body.action.toolInstanceId === pickaxe ? 'pickaxe' : 'axe' } : undefined, () => true, recipe ? { ownerCharacterId: character.id, recipeId: recipe.id, materials: recipe.ingredients.map(cost => ({ ...cost, instanceId: randomUUID(), reservationId: randomUUID() })) } : undefined, animation ? { usedAt: Date.now() } : undefined);
         if (body.action.type === 'build') { flint -= 4; resin--; }
         if (body.action.type === 'fill') resources.delete('clay-flask');
         world = transition.state;
-        if (body.action.type === 'enter') { const p = world.location!.position!; writeWorldBlock(world.regions.find(region => region.cellId === world!.location!.cellId)!, { ...worldVoxel(p), y: Math.floor(p.y) - 1 }, 'soil'); }
+        if (body.action.type === 'enter') {
+          const p = world.location!.position!;
+          world.location!.monsters = simulateIdle ? world.location!.monsters?.filter(m => m.kind === 'boar') : [];
+          writeWorldBlock(world.regions.find(region => region.cellId === world!.location!.cellId)!, { ...worldVoxel(p), y: Math.floor(p.y) - 1 }, 'soil');
+        }
         for (const manifest of transition.outcome.manifests) {
           cargo.push({ ...manifest, hash: 'a'.repeat(64), status: 'imported' });
           for (const item of manifest.cargo) {
@@ -86,7 +92,7 @@ test('world screen: rendering, targeting, leader movement, recovery, cargo and m
         }
         const result: WorldCommandResult = { worldId: world.id, operationId: body.operationId, revision: world.revision, outcome: { type: transition.outcome.type, success: transition.outcome.success, ...(transition.outcome.hit ? { hit: transition.outcome.hit } : {}),
           loot: transition.outcome.loot, xpGained: transition.outcome.xpGained, manifestIds: transition.outcome.manifests.map(manifest => manifest.id) },
-          ...(body.action.type === 'move' ? { monsters: world.location!.monsters, motion: { position: world.location!.position!, velocity: world.location!.motion!.velocity, grounded: world.location!.motion!.grounded, sequence: world.location!.motion!.sequence } } : {}),
+          ...(animation ? { monsters: world.location!.monsters, motion: { position: world.location!.position!, velocity: world.location!.motion!.velocity, grounded: world.location!.motion!.grounded, sequence: world.location!.motion!.sequence } } : {}),
           ...(body.action.type === 'collect' ? { inventoryDelivery: { status: 'imported' as const } } : {}) };
         receipts.set(body.operationId, result);
         if (lostNext) { lostNext = false; hideReceipts = true; return send({ message: 'Результат команды пока неизвестен' }, 503); }
@@ -137,6 +143,22 @@ test('world screen: rendering, targeting, leader movement, recovery, cargo and m
     await page.getByRole('button', { name: /отряд здесь/ }).click();
     await page.frameLocator('iframe[title="Мир от первого лица"]').locator('canvas').waitFor();
     assert.equal(await page.frameLocator('iframe[title="Мир от первого лица"]').locator('canvas').evaluate(canvas => !!(canvas as HTMLCanvasElement).getContext('webgl2')), true);
+    const stationary = structuredClone(world!.location!.position);
+    const firstBoar = structuredClone(world!.location!.monsters![0].position);
+    await page.waitForResponse(response => response.request().postDataJSON()?.action?.type === 'idle' && response.ok());
+    assert.deepEqual(world!.location!.position, stationary);
+    assert.ok(actions.every(request => request.action.type !== 'move'));
+    // Keep the remaining construction and movement scenarios independent of the simulation.
+    const expiry = Date.now() + 10000;
+    while (JSON.stringify(world!.location!.monsters![0].position) === JSON.stringify(firstBoar) && Date.now() < expiry) {
+      await page.waitForResponse(response => response.request().postDataJSON()?.action?.type === 'idle' && response.ok());
+    }
+    assert.notDeepEqual(world!.location!.monsters![0].position, firstBoar);
+    simulateIdle = false;
+    await showButtons();
+    await page.getByRole('button', { name: '← Вернуться на карту' }).click();
+    await page.getByRole('button', { name: /отряд здесь/ }).click();
+    await page.frameLocator('iframe[title="Мир от первого лица"]').locator('canvas').waitFor();
     const initialTop = await viewportTop();
     await page.getByRole('button', { name: 'Помощь', exact: true }).click();
     const help = page.getByRole('dialog', { name: 'Помощь: исследование мира', exact: true });

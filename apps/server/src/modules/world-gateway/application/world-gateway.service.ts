@@ -89,7 +89,7 @@ export class WorldGatewayService implements OnModuleInit, OnModuleDestroy {
       const permit = recipeId ? await this.inventory.reserveWorldRecipe(actor.characterId, recipeId, worldId, content!, context) : undefined;
       return this.journal.append(worldId, { kind: 'action', party: worldPartySnapshot(party), request: { actor, command,
         ...(tool ? { tool } : {}), ...(permit ? action.type === 'fill' ? { fill: permit } : { build: permit } : {}),
-        ...(action.type === 'move' ? { movement: { usedAt: Date.now() } } : {}) } },
+        ...(action.type === 'move' || action.type === 'idle' ? { movement: { usedAt: Date.now() } } : {}) } },
         playerId, command.operationId, signature, context, admissionId);
     });
     return this.resolve(entry);
@@ -186,9 +186,9 @@ export class WorldGatewayService implements OnModuleInit, OnModuleDestroy {
             await this.inventory.releaseWorldTool(entry.delivery.id, payload.request.tool.ownerCharacterId, context);
           await this.journal.complete(entry, result, context);
           const party = payload.party;
-          this.changes?.publish({ topics: ['world'], accountIds: [...new Set([
-            ...(party?.members.map(member => member.playerId) ?? []), ...(entry.playerId ? [entry.playerId] : []),
-          ])] }, context);
+          const accounts = new Set([...(party?.members.map(member => member.playerId) ?? []), ...(entry.playerId ? [entry.playerId] : [])]);
+          if (payload.kind === 'action' && payload.request.command.action.type === 'idle') accounts.delete(payload.request.actor.playerId);
+          if (accounts.size) this.changes?.publish({ topics: ['world'], accountIds: [...accounts] }, context);
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : 'World delivery failed';

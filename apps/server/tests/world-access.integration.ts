@@ -105,7 +105,13 @@ test('main server admits world commands against current parties and canonical re
 
     await t.test('one encounter per creature, enforced by the server across concurrent requests and reloads', async () => {
       const initial = await state();
-      const request = { revision: initial.revision, kind: 'boar' };
+      await call(b.token, `${path}/actions`, { operationId: randomUUID(), expectedRevision: initial.revision, action: { type: 'idle' } }, 403);
+      await call(a.token, `${path}/actions`, { operationId: randomUUID(), expectedRevision: initial.revision, action: { type: 'idle' }, movement: { usedAt: 0 } }, 400);
+      const idle = { operationId: randomUUID(), expectedRevision: initial.revision, action: { type: 'idle' } };
+      const tick = await call<WorldCommandResult>(a.token, `${path}/actions`, idle);
+      assert.deepEqual(await call(a.token, `${path}/actions`, idle), tick);
+      assert.deepEqual(tick.motion?.position, initial.location?.position);
+      const request = { revision: tick.revision, kind: 'boar' };
       await call(a.token, `${path}/encounters`, request, 409);
       await world!.get(WorldTransactions).run(async context => {
         const repository = world!.get(WorldRepository), record = (await repository.load(worldId, context))!;

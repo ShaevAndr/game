@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { waterFillingRecipe, worldBuildingRecipes, type VoxelPosition } from '@game/core';
+import { worldIdleIntervalMs, waterFillingRecipe, worldBuildingRecipes, type VoxelPosition } from '@game/core';
 import { reachableBlock, sameVoxel, directionFrames, worldTools } from './interaction';
 import type { WorldScreenProps } from './world-screen';
 
@@ -57,6 +57,23 @@ export function useWorldControls({ world, playerId, party, partyReady, partyBusy
     };
     window.addEventListener('keydown', keydown); return () => window.removeEventListener('keydown', keydown);
   }, [view, isLeader, controlsLocked, paused, onInventory, world.act]);
+
+  useEffect(() => {
+    if (!isLeader || controlsLocked || paused || !view?.region || !world.monsters.length) return;
+    const timer = setTimeout(() => {
+      // A regular move also advances the creatures. Only send an idle step when the
+      // page has no player command in flight.
+      if (!document.hidden) world.act({ type: 'idle' });
+    }, worldIdleIntervalMs);
+    const resume = () => {
+      if (!document.hidden) world.act({ type: 'idle' });
+    };
+    document.addEventListener('visibilitychange', resume);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', resume);
+    };
+  }, [view, isLeader, controlsLocked, paused, world.monsters.length, world.act]);
 
   const movementEnabled = !world.active && isLeader && !partyBusy && partyReady && world.ready && !world.stale && !world.pending && (!world.busy || world.moving);
   return { movementEnabled, position, selected, setSelected, tool, tools, setToolId, menu, setMenu, recipeId, setRecipeId,

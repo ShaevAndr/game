@@ -13,7 +13,7 @@ export interface CurrentWorldExpedition { worldId: string | null; state: 'active
 export interface WorldView {
   id: string; revision: number; status: VoxelWorld['status']; map: WorldCell[];
   biomes: { id: string; name: string }[];
-  location: VoxelWorld['location']; cargo: GatheringLoot[]; xp: number; cargoCapacity: number;
+  location: Omit<NonNullable<VoxelWorld['location']>, 'monsterClock'> | null; cargo: GatheringLoot[]; xp: number; cargoCapacity: number;
   region: null | {
     cellId: string; revision: number; size: VoxelPosition; blockSizeMeters: number;
     blocks: { position: VoxelPosition; blockId: string; hp?: number; maxHp?: number }[];
@@ -56,7 +56,11 @@ export function worldView(state: VoxelWorld, actor: WorldActor): WorldView {
     return definition.harvest ? { ...block, ...worldBlockHealth(snapshot, block.position, definition) } : block;
   }) : [];
   const visibleIds = new Set(blocks.map(block => block.blockId));
-  const location = structuredClone(state.location); if (location?.motion) delete location.motion.simulatedAt;
+  const location = structuredClone(state.location);
+  if (location) {
+    delete location.monsterClock;
+    if (location.motion) delete location.motion.simulatedAt;
+  }
   return {
     id: state.id, revision: state.revision, status: state.status, map: structuredClone(state.map),
     biomes: state.catalog.biomes.map(({ id, name }) => ({ id, name })),

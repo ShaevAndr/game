@@ -57,6 +57,7 @@ export const worldActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('harvest'), position: voxelPositionSchema, toolInstanceId: z.string().uuid() }).strict(),
   z.object({ type: z.literal('build'), position: voxelPositionSchema, recipeId: contentId }).strict(),
   z.object({ type: z.literal('fill'), position: voxelPositionSchema }).strict(),
+  z.object({ type: z.literal('idle') }).strict(),
   z.object({ type: z.literal('collect') }).strict(),
   z.object({ type: z.literal('close') }).strict(),
 ]);

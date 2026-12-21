@@ -73,8 +73,12 @@ export function renderMonsters(noa, mobs, dt) {
     if (entry.key !== key) { entry.draw(mob); entry.key = key; }
     const dx = target[0] - root.position.x, dz = target[2] - root.position.z;
     const walking = Math.hypot(dx,dz) > .02;
-    if (walking) root.rotation.y = Math.atan2(dx,dz);
-    const t = Math.min(1, dt / 90);
+    if (walking) {
+      const turn = Math.atan2(dx, dz) - root.rotation.y;
+      const shortestTurn = Math.atan2(Math.sin(turn), Math.cos(turn));
+      root.rotation.y += shortestTurn * (1 - Math.exp(-dt / 85));
+    }
+    const t = 1 - Math.exp(-dt / 80);
     root.position.x += dx*t; root.position.z += dz*t; root.position.y += (target[1]-root.position.y)*t;
     entry.legs.forEach((leg,i) => { leg.rotation.x = walking ? Math.sin(performance.now()/ 70 + i*Math.PI)*.38 : 0; });
   }

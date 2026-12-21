@@ -454,19 +454,40 @@ test('block HP is shared and persisted, strength changes hit count, and incompat
   }
 });
 
-test('forest creatures pursue on movement ticks, respect walls and leave neutral boars alone', () => {
-  const state = enter(), region = currentRegion(state), p = state.location!.position!;
-  const wolf = { kind: 'wolf' as const, chasing: false, contact: false, position: { ...p, x: p.x + 3 } };
-  const boar = { ...wolf, kind: 'boar' as const, position: { ...p, z: p.z + 2 } };
-  for (let x = 1; x <= 3; x++) {
-    for (let y = -1; y <= 4; y++) writeWorldBlock(region, worldVoxel({ ...p, x: p.x + x, y: p.y + y }), y < 0 ? 'grass' : null);
+test('idle ticks let a wolf reach a stationary hero around a wall', () => {
+  let world = enter();
+  const region = currentRegion(world);
+  const position = { x: 6.5, y: 6, z: 8.5 };
+  world.location!.position = position;
+  for (let x = 3; x <= 13; x++) for (let z = 4; z <= 12; z++) {
+    for (let y = 5; y <= 9; y++) writeWorldBlock(region, { x, y, z }, y === 5 ? 'grass' : null);
   }
-  advanceMonsters(region, [wolf, boar], p, .5, 6, 2);
-  assert.equal(wolf.position.x, p.x + 2);
-  assert.ok(wolf.chasing && wolf.contact);
-  assert.equal(boar.chasing, false);
-  for (let y = 0; y <= 4; y++) writeWorldBlock(region, worldVoxel({ ...p, x: p.x + 1, y: p.y + y }), 'stone');
-  advanceMonsters(region, [wolf], p, .5, 12, 2);
-  assert.equal(wolf.contact, false);
-  assert.equal(wolf.position.x, p.x + 2);
+  // The straight path is closed, including at the hero's eye height.
+  for (let z = 7; z <= 9; z++) for (let y = 6; y <= 9; y++) writeWorldBlock(region, { x: 8, y, z }, 'stone');
+  const wolf = { kind: 'wolf' as const, chasing: false, contact: false, position: { x: 10.5, y: 6, z: 8.5 } };
+  const boar = { kind: 'boar' as const, chasing: false, contact: false, position: { x: 12.5, y: 6, z: 8.5 } };
+  world.location!.monsters = [wolf, boar];
+  advanceMonsters(region, [wolf], position, .5);
+  assert.equal(wolf.chasing, false, 'a wall blocks detection');
+  wolf.chasing = true; // Already spotted before the hero moved behind the wall.
+  const tick = (usedAt: number, who = actor) => applyWorldCommand(world, {
+    operationId, expectedRevision: world.revision, action: { type: 'idle' },
+  }, who, undefined, undefined, undefined, { usedAt }).state;
+  assert.throws(() => tick(1000, member), /лидер/);
+  const motion = structuredClone(world.location!.motion);
+  world = tick(1000);
+  assert.deepEqual(tick(1001), world, 'fast requests do not advance time or the revision');
+  for (let now = 1350; now <= 5200 && !world.location!.monsters![0].contact; now += 350) {
+    world = tick(now);
+    const cell = worldVoxel(world.location!.monsters![0].position);
+    assert.equal(worldBlockAt(region, cell), null);
+  }
+  assert.ok(world.location!.monsters![0].contact, 'the wolf walks around the wall');
+  assert.equal(world.location!.monsters![1].chasing, false);
+  assert.notDeepEqual(world.location!.monsters![1].position, boar.position, 'a neutral creature patrols');
+  assert.deepEqual(world.location!.position, position);
+  assert.deepEqual(world.location!.motion, motion);
+  assert.equal('monsterClock' in worldView(world, actor).location!, false);
+  const left = command(world, { type: 'leave' }).state;
+  assert.deepEqual(currentRegion(left).monsters, world.location!.monsters);
 });

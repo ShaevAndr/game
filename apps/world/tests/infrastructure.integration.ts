@@ -205,6 +205,23 @@ test('PostgreSQL world service: process restart, concurrent commands, atomic rol
       await act(makeCommand(current.revision + 1, { type: 'enter' }));
     });
 
+    await t.test('idle time and creature positions persist without changing party motion', async () => {
+      const before = await state();
+      const request = { ...makeCommand(before.revision, { type: 'idle' }), movement: { usedAt: Date.now() } };
+      const tick = await act(request);
+      const after = await state();
+      assert.equal(tick.revision, before.revision + 1);
+      assert.deepEqual(tick.monsters, after.location!.monsters);
+      assert.deepEqual(after.location!.motion, before.location!.motion);
+      const duplicateTime = { ...makeCommand(after.revision, { type: 'idle' }), movement: request.movement };
+      assert.equal((await act(duplicateTime)).revision, after.revision);
+      await stop(child); child = await start(restricted.toString());
+      assert.deepEqual(await act(request), tick);
+      assert.deepEqual(await state(), after);
+      const tooSoon = { ...makeCommand(after.revision, { type: 'idle' }), movement: { usedAt: request.movement.usedAt + 1 } };
+      assert.equal((await act(tooSoon)).revision, after.revision);
+    });
+
     await t.test('a real database error after mutation rolls back geometry, cargo, XP, RNG and receipt', async () => {
       await owner!.query("CREATE FUNCTION world.reject_receipt() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected receipt failure'; END $$");
       await owner!.query('CREATE TRIGGER reject_receipt BEFORE INSERT ON world.operations FOR EACH ROW EXECUTE FUNCTION world.reject_receipt()');

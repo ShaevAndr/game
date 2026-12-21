@@ -1,4 +1,4 @@
-import { worldBlockVisible, worldVoxel } from './movement';
+import { worldBlockVisible, worldLineOfSight, worldMovementRules, worldVoxel } from './movement';
 import { worldBlockAt, worldVoxelSolid } from './voxels';
 import type { WorldPosition, WorldRegion } from './types';
 
@@ -30,31 +30,91 @@ export function populateRegion(region: WorldRegion, hero: WorldPosition, scale: 
   for (const kind of Object.keys(worldSpecies) as Species[]) {
     const score = (p: WorldPosition) => kind === 'golem' ? -p.y : kind === 'ent' ? p.y :
       Math.hypot(p.x - hero.x, p.z - hero.z) + Math.abs(p.y - hero.y) + (kind === 'wolf' && p.z < hero.z ? 10 : 0);
-    const position = sites.filter(p => mobs.every(m => Math.hypot(m.position.x - p.x, m.position.z - p.z) * scale > 4))
+    const position = sites.filter(p => (kind !== 'wolf' || Math.hypot(p.x - hero.x, p.z - hero.z) * scale > worldSpecies.wolf.sight)
+      && mobs.every(m => Math.hypot(m.position.x - p.x, m.position.z - p.z) * scale > 4))
       .sort((a, b) => score(a) - score(b))[0];
     if (position) mobs.push({ kind, position, chasing: false, contact: false });
   }
   return mobs;
 }
 
-export function advanceMonsters(region: WorldRegion, mobs: WorldMonster[], hero: WorldPosition, scale: number, sequence: number, count: number) {
+export const worldMonsterStepMs = 350;
+export const worldIdleIntervalMs = 400;
+const directions = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
+const distance = (a: WorldPosition, b: WorldPosition) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+const cellKey = ({ x, y, z }: WorldPosition) => `${Math.floor(x)}:${y}:${Math.floor(z)}`;
+
+function neighbor(region: WorldRegion, from: WorldPosition, [dx, dz]: typeof directions[number]) {
+  const x = Math.floor(from.x) + dx;
+  const z = Math.floor(from.z) + dz;
+  for (const y of [from.y, from.y + 1, from.y - 1]) {
+    if (!stand(region, x, y, z)) continue;
+    if (y > from.y && worldBlockAt(region, worldVoxel({ ...from, y: y + 1 }))) continue;
+    if (y < from.y && worldBlockAt(region, { x, y: from.y + 1, z })) continue;
+    return { x: x + .5, y, z: z + .5 };
+  }
+}
+
+function contact(region: WorldRegion, hero: WorldPosition, monster: WorldPosition, scale: number) {
+  return distance(hero, monster) * scale <= 1.5
+    && worldBlockVisible(region, hero, worldVoxel({ ...monster, y: monster.y + 1 }), scale);
+}
+
+function chaseStep(region: WorldRegion, from: WorldPosition, hero: WorldPosition, scale: number, occupied: Set<string>) {
+  const seen = new Set([cellKey(from)]);
+  const queue: { position: WorldPosition; first?: WorldPosition }[] = [{ position: from }];
+  let bestDistance = distance(from, hero);
+  let bestStep: WorldPosition | undefined;
+  // Search a bounded number of walkable cells on the current terrain, including player edits.
+  const limit = 512;
+  for (let index = 0; index < queue.length; index++) {
+    const { position, first } = queue[index];
+    if (first && contact(region, hero, position, scale)) return first;
+    const gap = distance(position, hero);
+    if (first && gap < bestDistance) { bestDistance = gap; bestStep = first; }
+    for (const direction of directions) {
+      if (queue.length >= limit) break;
+      const next = neighbor(region, position, direction);
+      if (!next) continue;
+      const key = cellKey(next);
+      if (seen.has(key) || occupied.has(key) || distance(hero, next) * scale < .5) continue;
+      seen.add(key);
+      queue.push({ position: next, first: first ?? next });
+    }
+  }
+  return bestStep;
+}
+
+export function advanceMonsters(region: WorldRegion, mobs: WorldMonster[], hero: WorldPosition, scale: number, step?: number) {
+  const occupied = new Set(mobs.map(mob => cellKey(mob.position)));
+  const eyes = { ...hero, y: hero.y + worldMovementRules.heightMeters / scale * .9 };
   for (const mob of mobs) {
-    const p = mob.position, dx = hero.x - p.x, dz = hero.z - p.z;
-    const distance = () => Math.hypot(hero.x - p.x, hero.z - p.z, hero.y - p.y) * scale;
-    mob.chasing = worldSpecies[mob.kind].sight > 0 && distance() <= worldSpecies[mob.kind].sight;
-    const period = mob.chasing ? 6 : 24;
-    if (Math.floor(sequence / period) > Math.floor((sequence - count) / period) && distance() > 1) {
-      const patrol = [[1,0],[0,1],[-1,0],[0,-1]][Math.floor(sequence / period) % 4];
-      const steps = [[Math.sign(dx), 0], [0, Math.sign(dz)]];
-      if (Math.abs(dz) > Math.abs(dx)) steps.reverse();
-      for (const [a,b] of mob.chasing ? steps : [patrol]) {
-        if (!a && !b) continue;
-        const x = Math.floor(p.x) + a, z = Math.floor(p.z) + b;
-        const y = [p.y, p.y + 1, p.y - 1].find(h => stand(region, x, h, z));
-        if (y === undefined) continue;
-        Object.assign(p, { x: x + .5, y, z: z + .5 }); break;
+    // When a block below a creature is mined, settle onto the next valid surface.
+    let p = mob.position;
+    occupied.delete(cellKey(p));
+    if (step !== undefined) {
+      const { x, z } = worldVoxel(p);
+      let y = Math.floor(p.y);
+      while (y > 1 && !worldBlockAt(region, { x, y: y - 1, z })) y--;
+      if (stand(region, x, y, z) && !occupied.has(cellKey({ x, y, z }))) p = { ...p, y };
+    }
+    const sight = worldSpecies[mob.kind].sight;
+    mob.chasing = sight > 0 && distance(p, hero) * scale <= sight
+      && (mob.chasing || worldLineOfSight(region, eyes, { ...p, y: p.y + 1.5 }));
+    if (step !== undefined && !contact(region, hero, p, scale)) {
+      if (mob.chasing) p = chaseStep(region, p, hero, scale, occupied) ?? p;
+      else if (step % 4 === 0) {
+        const heading = Math.floor(step / 4) % directions.length;
+        for (let offset = 0; offset < directions.length; offset++) {
+          const next = neighbor(region, p, directions[(heading + offset) % directions.length]);
+          if (!next || occupied.has(cellKey(next)) || distance(hero, next) * scale < .5) continue;
+          p = next;
+          break;
+        }
       }
     }
-    mob.contact = distance() <= 1.5 && worldBlockVisible(region, hero, worldVoxel({ ...p, y: p.y + 1 }), scale);
+    mob.position = p;
+    mob.contact = contact(region, hero, p, scale);
+    occupied.add(cellKey(p));
   }
 }
