@@ -102,7 +102,7 @@ export function useWorld(playerId: string, characterId: string, party: Party | n
             const current = viewRef.current;
             if (current?.id === result.worldId && result.revision >= current.revision && current.location) {
               const { position, ...motion } = result.motion;
-              const next = { ...current, revision: result.revision, location: { ...current.location, monsters: result.monsters, position, motion } };
+              const next = { ...current, revision: result.revision, condition: result.condition ?? current.condition, location: { ...current.location, monsters: result.monsters, position, motion } };
               viewRef.current = next; setView(next); setStale(false); motionApplied = true;
             }
           }

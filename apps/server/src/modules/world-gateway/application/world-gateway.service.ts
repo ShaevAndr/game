@@ -67,7 +67,8 @@ export class WorldGatewayService implements OnModuleInit, OnModuleDestroy {
     this.enabled(); worldId = worldIdSchema.parse(worldId);
     const command = normalizedWorldCommandSchema.parse(raw), playerId = session.account.id;
     const { action } = command;
-    const recipeId = action.type === 'build' ? action.recipeId : action.type === 'fill' ? waterFillingRecipe.id : undefined;
+    const recipeId = action.type === 'build' || action.type === 'camp' || action.type === 'supply'
+      ? action.recipeId : action.type === 'fill' ? waterFillingRecipe.id : undefined;
     const signature = hash({ kind: 'action', worldId, playerId, command });
     const content = action.type === 'harvest' || recipeId ? await this.content.get(true) : undefined;
     const entry = await this.transactions.run(async context => {
@@ -81,13 +82,13 @@ export class WorldGatewayService implements OnModuleInit, OnModuleDestroy {
       if (registration.state !== 'active') throw new ConflictException('Экспедиция завершается или уже закрыта');
       if (action.type !== 'collect' && (await this.battles.encounters(worldId, context)).some(row => row.active))
         throw new ConflictException('Сначала завершите бой экспедиции');
-      if (action.type !== 'harvest' && !recipeId && action.type !== 'collect' && party.leaderPlayerId !== playerId) throw new ForbiddenException('Отрядом управляет лидер');
+      if (action.type !== 'harvest' && !recipeId && action.type !== 'rest' && action.type !== 'collect' && party.leaderPlayerId !== playerId) throw new ForbiddenException('Отрядом управляет лидер');
       const actor = identity(party, session), admissionId = randomUUID();
       const tool = action.type === 'harvest'
         ? await this.inventory.reserveWorldTool(actor.characterId, action.toolInstanceId, admissionId, worldId, content!, context) : undefined;
       const permit = recipeId ? await this.inventory.reserveWorldRecipe(actor.characterId, recipeId, worldId, content!, context) : undefined;
       return this.journal.append(worldId, { kind: 'action', party: worldPartySnapshot(party), request: { actor, command,
-        ...(tool ? { tool } : {}), ...(permit ? action.type === 'fill' ? { fill: permit } : { build: permit } : {}),
+        ...(tool ? { tool } : {}), ...(permit ? action.type === 'fill' ? { fill: permit } : action.type === 'build' ? { build: permit } : { provisions: permit } : {}),
         ...(action.type === 'move' || action.type === 'idle' ? { movement: { usedAt: Date.now() } } : {}) } },
         playerId, command.operationId, signature, context, admissionId);
     });
@@ -179,7 +180,7 @@ export class WorldGatewayService implements OnModuleInit, OnModuleDestroy {
             result.body = { ...result.body, inventoryDelivery: delivery };
           }
         }
-        const recipePermit = payload.kind === 'action' ? payload.request.build ?? payload.request.fill : undefined;
+        const recipePermit = payload.kind === 'action' ? payload.request.build ?? payload.request.fill ?? payload.request.provisions : undefined;
         const content = recipePermit ? await this.content.get(true) : undefined;
         await this.transactions.run(async context => {
           await this.journal.registration(worldId, context);

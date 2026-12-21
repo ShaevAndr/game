@@ -51,3 +51,12 @@
 }
 .world-roster input { width: auto; margin: 0; accent-color: var(--accent); }
 .world-roster small { margin-left: 8px; color: var(--muted); }
+
+.world-camp { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; }
+.world-condition { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.world-condition > div { display: grid; grid-template-columns: auto auto; column-gap: 6px; align-items: center; font-size: 11px; }
+.world-condition meter { grid-row: 2; grid-column: span 2; width: 100%; }
+.world-condition small { flex-basis: 100%; color: var(--muted); }
+.world-camp-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.world-camp-tabs { margin-bottom: 12px; }
+#camp-panel-rest > p { margin-bottom: 8px; }

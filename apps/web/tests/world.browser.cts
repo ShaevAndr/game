@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
-import { applyWorldCommand, createCharacter, createVoxelWorld, defaultWorldSettings, initialWorldCatalog, seedContent, worldView, writeWorldBlock,
+import { applyWorldCommand, campfireBlock, createCharacter, createVoxelWorld, defaultWorldSettings, initialWorldCatalog, seedContent, worldView, writeWorldBlock,
   characterFighter, newBattle, startBattle, type Battle, type WorldEncounterRequest, type Party, type VoxelWorld, type WorldCommand, type WorldCommandResult, type WorldCargoDocument, type WorldActor, findWorldRecipe, waterFillingRecipe, worldVoxel } from '@game/core';
 
 // Real Chromium/WebGL and the full application; the API fixture uses the shared pure world rules.
@@ -85,11 +85,14 @@ test('world screen: rendering, targeting, leader movement, recovery, cargo and m
       const animation = body.action.type === 'move' || body.action.type === 'idle';
       actions.push(body); const previous = receipts.get(body.operationId); if (previous) return send(previous, 201);
       try {
-        const recipe = body.action.type === 'build' ? findWorldRecipe(body.action.recipeId) : body.action.type === 'fill' ? waterFillingRecipe : undefined;
+        const recipe = ['build', 'camp', 'supply'].includes(body.action.type) ? findWorldRecipe(body.action.recipeId) : body.action.type === 'fill' ? waterFillingRecipe : undefined;
         if (body.action.type === 'fill' && !resources.get('clay-flask')) return send({ message: 'Нужна пустая фляга' }, 400);
         const transition = applyWorldCommand(world, body, actor(), body.action.type === 'harvest' ? { power: 25, usedAt: Date.now(), instanceId: body.action.toolInstanceId, ownerCharacterId: character.id, toolClassId: body.action.toolInstanceId === shovel ? 'shovel' : body.action.toolInstanceId === pickaxe ? 'pickaxe' : 'axe' } : undefined, () => true, recipe ? { ownerCharacterId: character.id, recipeId: recipe.id, materials: recipe.ingredients.map(cost => ({ ...cost, instanceId: randomUUID(), reservationId: randomUUID() })) } : undefined, animation ? { usedAt: Date.now() } : undefined);
         if (body.action.type === 'build') { flint -= 4; resin--; }
         if (body.action.type === 'fill') resources.delete('clay-flask');
+        if (body.action.type === 'camp' || body.action.type === 'supply') {
+          for (const entry of recipe!.ingredients) resources.set(entry.itemId, (resources.get(entry.itemId) ?? 0) - entry.quantity);
+        }
         world = transition.state;
         if (body.action.type === 'enter') {
           const p = world.location!.position!;
@@ -106,7 +109,7 @@ test('world screen: rendering, targeting, leader movement, recovery, cargo and m
         }
         const result: WorldCommandResult = { worldId: world.id, operationId: body.operationId, revision: world.revision, outcome: { type: transition.outcome.type, success: transition.outcome.success, ...(transition.outcome.hit ? { hit: transition.outcome.hit } : {}),
           loot: transition.outcome.loot, xpGained: transition.outcome.xpGained, manifestIds: transition.outcome.manifests.map(manifest => manifest.id) },
-          ...(animation ? { monsters: world.location!.monsters, motion: { position: world.location!.position!, velocity: world.location!.motion!.velocity, grounded: world.location!.motion!.grounded, sequence: world.location!.motion!.sequence } } : {}),
+          ...(animation ? { condition: world.location!.conditions?.[character.id], monsters: world.location!.monsters, motion: { position: world.location!.position!, velocity: world.location!.motion!.velocity, grounded: world.location!.motion!.grounded, sequence: world.location!.motion!.sequence } } : {}),
           ...(body.action.type === 'collect' ? { inventoryDelivery: { status: 'imported' as const } } : {}) };
         receipts.set(body.operationId, result);
         if (lostNext) { lostNext = false; hideReceipts = true; return send({ message: 'Результат команды пока неизвестен' }, 503); }
@@ -447,6 +450,53 @@ test('world screen: rendering, targeting, leader movement, recovery, cargo and m
     await showButtons(fallback);
     await fallback.getByText(/Блоки рядом/).click(); assert.ok(await fallback.locator('.world-nearby button').count() > 0);
     await fallback.close();
+
+    party.members.splice(1);
+    party.leaderPlayerId = account.id;
+    party.revision++;
+    world!.location!.monsters = [];
+    world!.location!.conditions = { [character.id]: { satiety: 30, hydration: 20, stamina: 15, mealHits: 0 } };
+    const campRegion = world!.regions.find(entry => entry.cellId === world!.location!.cellId)!;
+    const campPosition = worldVoxel(world!.location!.position!);
+    campPosition.z += 2;
+    for (let z = campPosition.z - 1; z <= campPosition.z; z++) for (let y = campPosition.y; y <= campPosition.y + 3; y++)
+      writeWorldBlock(campRegion, { x: campPosition.x, y, z }, null);
+    writeWorldBlock(campRegion, campPosition, campfireBlock.id);
+    campRegion.revision++;
+    world!.revision++;
+    resources.set('meat', 1);
+    resources.set('water-flask', 1);
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    await page.reload();
+    const campFrame = page.frameLocator('iframe[title="Мир от первого лица"]');
+    const campCanvas = campFrame.locator('canvas');
+    await campCanvas.waitFor();
+    await campCanvas.click();
+    const campDocument = page.frames().find(frame => frame.url().includes('/world.html'))!;
+    await campDocument.waitForFunction(() => !!document.pointerLockElement);
+    await campCanvas.evaluate(async canvas => {
+      for (let i = 0; i < 14; i++) {
+        canvas.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, movementY: 100, bubbles: true }));
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+        if (document.querySelector('#target-info')?.textContent?.includes('открыть костёр')) break;
+      }
+    });
+    await campDocument.waitForFunction(() => document.querySelector('#target-info')?.textContent?.includes('открыть костёр'));
+    await page.mouse.click(0, 0);
+    const camp = page.getByRole('dialog', { name: 'Костёр', exact: true });
+    await camp.getByRole('tab', { name: 'Крафт' }).waitFor();
+    await camp.getByRole('button', { name: 'Жареное мясо', exact: true }).click();
+    await received('Жареное мясо ×1').waitFor({ state: 'attached' });
+    await camp.getByRole('tab', { name: 'Отдых' }).click();
+    await camp.getByRole('button', { name: 'Отдохнуть' }).click();
+    await camp.getByText('Выносливость · 100%', { exact: true }).waitFor();
+    await camp.getByRole('button', { name: /Закрыть/ }).click();
+    await page.getByRole('button', { name: 'Съесть жареное мясо · 1', exact: true }).click();
+    await page.getByText(/ещё 8 ударов/).waitFor();
+    await page.getByRole('button', { name: 'Выпить воду · 1', exact: true }).click();
+    await page.getByRole('meter', { name: 'Вода', exact: true }).waitFor();
+    await page.waitForFunction(() => document.querySelector<HTMLMeterElement>('meter[aria-label="Вода"]')?.value === 80);
+    assert.deepEqual(world!.location!.conditions![character.id], { satiety: 75, hydration: 80, stamina: 100, mealHits: 8 });
   } catch (error) {
     for (const frame of page.frames()) if (frame.url().includes('world.html')) console.error(JSON.stringify({
       trace: await frame.evaluate(() => (window as unknown as { worldInputTrace: unknown[] }).worldInputTrace),

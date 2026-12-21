@@ -349,6 +349,49 @@ test('main server admits world commands against current parties and canonical re
       assert.deepEqual((await state(b)).region, before.region);
     });
 
+    await t.test('camp recipes use the station without consuming it, and rest and supplies are personal', async () => {
+      const position = await resource(null);
+      const service = main!.get(InventoryService);
+      for (const [itemId, quantity] of [['oak-wood', 2], ['flint', 2], ['meat', 1], ['healing-herb', 2], ['water-flask', 1]] as const)
+        await service.receive(b.hero.id, itemId, quantity, randomUUID());
+      const amount = async (itemId: string) => (await inventory(b)).items.filter(item => item.itemId === itemId).reduce((sum, item) => sum + item.quantity, 0);
+      const act = async (action: import('@game/core').WorldAction, expected = 201) => call<WorldCommandResult>(b.token, `${path}/actions`,
+        { operationId: randomUUID(), expectedRevision: (await state(b)).revision, action }, expected);
+      const meat = await amount('meat');
+      await act({ type: 'camp', position, recipeId: 'roast-meat' }, 400);
+      assert.equal(await amount('meat'), meat);
+      await act({ type: 'build', position, recipeId: 'build-campfire' });
+      const cooked = { operationId: randomUUID(), expectedRevision: (await state(b)).revision, action: { type: 'camp', position, recipeId: 'roast-meat' } };
+      const first = await call<WorldCommandResult>(b.token, `${path}/actions`, cooked);
+      assert.deepEqual(await call(b.token, `${path}/actions`, cooked), first);
+      assert.equal(await amount('meat'), meat - 1);
+      const potion = await amount('potion');
+      const brewed = await act({ type: 'camp', position, recipeId: 'brew-camp-remedy' });
+      assert.deepEqual(brewed.outcome.loot, [{ itemId: 'potion', quantity: 1 }, { itemId: 'clay-flask', quantity: 1 }]);
+      await act({ type: 'collect' });
+      assert.equal(await amount('potion'), potion + 1);
+      assert.equal(await amount('roasted-meat'), 1);
+      await world!.get(WorldTransactions).run(async context => {
+        const repository = world!.get(WorldRepository), record = (await repository.load(worldId, context))!;
+        const location = record.state.location!;
+        (location.conditions ??= {})[b.hero.id] = { satiety: 40, hydration: 40, stamina: 40, mealHits: 0 };
+        const revision = record.state.revision++;
+        await repository.save(record.state, revision, context);
+      });
+      const leaderBefore = (await state(a)).condition;
+      await act({ type: 'rest', position });
+      assert.equal((await state(b)).condition?.stamina, 100);
+      await act({ type: 'supply', recipeId: 'eat-roast' });
+      assert.equal((await state(b)).condition?.mealHits, 8);
+      const flask = await amount('clay-flask');
+      await act({ type: 'supply', recipeId: 'drink-water' });
+      assert.equal((await state(b)).condition?.hydration, 100);
+      await act({ type: 'collect' });
+      assert.equal(await amount('clay-flask'), flask + 1);
+      assert.deepEqual((await state(a)).condition, leaderBefore);
+      assert.equal((await state(b)).region!.blocks.find(block => JSON.stringify(block.position) === JSON.stringify(position))?.blockId, 'campfire');
+    });
+
     await t.test('two canonical axes work by class; leadership changes preserve the altered world', async () => {
       for (const [index, blockId] of ['oak-trunk', 'pine-trunk'].entries()) {
         const position = await resource(blockId), before = await state(a);

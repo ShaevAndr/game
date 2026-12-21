@@ -7,6 +7,7 @@ interface Props {
   motion: WorldMotion | null; motionReset: number; movementEnabled: boolean;
   targetHp: number | null; targetMaxHp: number | null; targetInfo: string;
   onSelect: (position: VoxelPosition | null) => void; onHit: (position: VoxelPosition) => void;
+  onCamp: (position: VoxelPosition) => void;
   onBuild: (position: VoxelPosition) => void; onFill: (position: VoxelPosition) => void;
   onMove: (frames: WorldInputFrame[]) => boolean; onInventory: () => void;
 }
@@ -39,6 +40,7 @@ export function WorldViewport(props: Props) {
       const valid = p && (['x', 'y', 'z'] as const).every(axis => Number.isInteger(p[axis]) && p[axis] >= 0 && p[axis] < next.region.size[axis]);
       if (data.type === 'target' && valid) next.onSelect(p);
       if (next.locked) { if (data.type === 'move') frame.current?.contentWindow?.postMessage({ channel: 'game-world', type: 'motion-rejected' }, location.origin); return; }
+      if (data.type === 'camp' && valid) next.onCamp(p);
       if (data.type === 'hit' && valid) next.onHit(p);
       if (data.type === 'build' && valid) next.onBuild(p);
       if (data.type === 'fill' && valid) next.onFill(p);

@@ -1,7 +1,10 @@
+import { campfireBlock, campRecipes, supplyRecipes } from './camp';
 import type { WorldRecipePermit } from './types';
 export const worldBuildingRecipes = [
   { id: 'stone-masonry', name: 'Каменная кладка', blockId: 'masonry', ingredients: [{ itemId: 'flint', quantity: 4 }, { itemId: 'tree-resin', quantity: 1 }] },
   { id: 'wooden-block', name: 'Деревянный блок', blockId: 'planks', ingredients: [{ itemId: 'oak-wood', quantity: 8 }, { itemId: 'tree-resin', quantity: 1 }] },
+  { id: 'build-campfire', name: campfireBlock.name, blockId: campfireBlock.id,
+    ingredients: [{ itemId: 'oak-wood', quantity: 2 }, { itemId: 'flint', quantity: 2 }] },
 ];
 export const waterFillingRecipe = {
   id: 'fill-water-flask',
@@ -10,7 +13,7 @@ export const waterFillingRecipe = {
 };
 
 export function findWorldRecipe(recipeId: string) {
-  return recipeId === waterFillingRecipe.id ? waterFillingRecipe : worldBuildingRecipes.find(entry => entry.id === recipeId);
+  return [waterFillingRecipe, ...worldBuildingRecipes, ...campRecipes, ...supplyRecipes].find(entry => entry.id === recipeId);
 }
 
 /** Only the gateway may create a permit, after reserving canonical backpack instances. */

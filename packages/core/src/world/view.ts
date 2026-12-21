@@ -1,3 +1,4 @@
+import { initialWorldCondition, type WorldCondition } from './camp';
 import { worldVoxel } from './movement';
 import type { GatheringLoot } from '../gathering/types';
 import type { VoxelPosition, VoxelWorld, WorldActor, WorldCell, WorldRegion } from './types';
@@ -13,7 +14,7 @@ export interface CurrentWorldExpedition { worldId: string | null; state: 'active
 export interface WorldView {
   id: string; revision: number; status: VoxelWorld['status']; map: WorldCell[];
   biomes: { id: string; name: string }[];
-  location: Omit<NonNullable<VoxelWorld['location']>, 'monsterClock'> | null; cargo: GatheringLoot[]; xp: number; cargoCapacity: number;
+  location: Omit<NonNullable<VoxelWorld['location']>, 'monsterClock' | 'conditions'> | null; condition?: WorldCondition; cargo: GatheringLoot[]; xp: number; cargoCapacity: number;
   region: null | {
     cellId: string; revision: number; size: VoxelPosition; blockSizeMeters: number;
     blocks: { position: VoxelPosition; blockId: string; hp?: number; maxHp?: number }[];
@@ -59,12 +60,14 @@ export function worldView(state: VoxelWorld, actor: WorldActor): WorldView {
   const location = structuredClone(state.location);
   if (location) {
     delete location.monsterClock;
+    delete location.conditions;
     if (location.motion) delete location.motion.simulatedAt;
   }
   return {
     id: state.id, revision: state.revision, status: state.status, map: structuredClone(state.map),
     biomes: state.catalog.biomes.map(({ id, name }) => ({ id, name })),
-    location, cargo: structuredClone(gatherer?.cargo ?? []),
+    location, ...(snapshot ? { condition: structuredClone(state.location!.conditions?.[actor.characterId] ?? initialWorldCondition()) } : {}),
+    cargo: structuredClone(gatherer?.cargo ?? []),
     xp: gatherer?.xp ?? 0, cargoCapacity: state.settings.cargoCapacity,
     region: snapshot ? { cellId: snapshot.cellId, revision: snapshot.revision, size: { ...snapshot.size },
       blockSizeMeters: state.settings.blockSizeMeters, blocks,

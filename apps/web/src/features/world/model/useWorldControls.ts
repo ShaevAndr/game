@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { worldIdleIntervalMs, waterFillingRecipe, worldBuildingRecipes, type VoxelPosition } from '@game/core';
+import { campfireBlock, worldIdleIntervalMs, waterFillingRecipe, worldBuildingRecipes, type VoxelPosition } from '@game/core';
 import { reachableBlock, sameVoxel, directionFrames, worldTools } from './interaction';
 import type { WorldScreenProps } from './world-screen';
 
@@ -9,7 +9,7 @@ export const worldDirections = [{ name: 'На север', icon: '↑', dx: 0, d
 export function useWorldControls({ world, playerId, party, partyReady, partyBusy, inventoryOpen, content, onInventory }: WorldScreenProps, helpOpen = false) {
   const { view } = world, position = view?.location?.position ?? null;
   const [selected, setSelected] = useState<VoxelPosition | null>(null), [toolId, setToolId] = useState<string | null>(null);
-  const [menu, setMenu] = useState<'tools' | 'buildings' | null>(null), [recipeId, setRecipeId] = useState(worldBuildingRecipes[0].id);
+  const [menu, setMenu] = useState<'tools' | 'buildings' | 'camp' | null>(null), [recipeId, setRecipeId] = useState(worldBuildingRecipes[0].id);
   const isLeader = (!party || party.leaderPlayerId === playerId) && (!view || view.leaderPlayerId === playerId);
   const controlsLocked = !!world.active || world.choosingRoster || world.busy || world.pending || partyBusy || world.stale || !partyReady || !world.ready;
   const leader = party?.members.find(member => member.playerId === party.leaderPlayerId);
@@ -43,6 +43,14 @@ export function useWorldControls({ world, playerId, party, partyReady, partyBusy
       : !blockType?.allowedToolClassIds.length ? 'Этот блок нельзя добывать.' : !tool ? 'В основном рюкзаке нужен подходящий инструмент.'
       : tool.reserved ? 'Инструмент занят предыдущим действием.' : !blockType.allowedToolClassIds.includes(tool.toolClassId) ? 'Выберите подходящий инструмент.' : '';
   const near = view?.region?.blocks.filter(block => position && reachableBlock(position, block.position, view?.region?.blockSizeMeters)) ?? [];
+  const campfire = near.find(block => block.blockId === campfireBlock.id && sameVoxel(block.position, selected))
+    ?? near.find(block => block.blockId === campfireBlock.id);
+  const openCamp = (p: VoxelPosition) => {
+    if (controlsLocked || paused || !near.some(block => block.blockId === campfireBlock.id && sameVoxel(block.position, p))) return;
+    setSelected(p);
+    setMenu('camp');
+  };
+  useEffect(() => { if (!campfire && menu === 'camp') setMenu(null); }, [campfire, menu]);
   useEffect(() => { setSelected(null); }, [view?.id, view?.region?.cellId]);
   useEffect(() => { if (selected && !selectedBlock) setSelected(null); }, [selected, selectedBlock]);
   useEffect(() => {
@@ -78,5 +86,5 @@ export function useWorldControls({ world, playerId, party, partyReady, partyBusy
   const movementEnabled = !world.active && !world.choosingRoster && isLeader && !partyBusy && partyReady && world.ready && !world.stale && !world.pending && (!world.busy || world.moving);
   return { movementEnabled, position, selected, setSelected, tool, tools, setToolId, menu, setMenu, recipeId, setRecipeId,
     recipe, canBuild, isLeader, controlsLocked, leader, itemName, selectedBlock, blockType, amount,
-    paused, hit, fill, flaskCount, move, reason, near };
+    paused, hit, fill, flaskCount, move, reason, near, campfire, openCamp };
 }

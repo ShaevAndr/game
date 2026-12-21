@@ -68,6 +68,7 @@ export interface VoxelWorld {
   revision: number; status: 'active' | 'closed'; catalog: WorldCatalog; settings: WorldSettings;
   map: WorldCell[]; regions: WorldRegion[];
   location: { cellId: string; position: WorldPosition | null; monsters?: import('./monsters').WorldMonster[]; motion?: WorldMotion;
+    conditions?: Record<string, import('./camp').WorldCondition>;
     monsterClock?: { at: number; step: number } } | null;
   gatherers: WorldGatherer[];
 }
@@ -76,7 +77,7 @@ export interface WorldCargoManifest {
 }
 /** Internal result for the application's atomic commit; rolls must not go to the browser. */
 export interface WorldOutcome {
-  type: 'travel' | 'enter' | 'leave' | 'move' | 'idle' | 'harvest' | 'build' | 'fill' | 'collect' | 'close';
+  type: 'travel' | 'enter' | 'leave' | 'move' | 'idle' | 'harvest' | 'build' | 'fill' | 'camp' | 'supply' | 'rest' | 'collect' | 'close';
   hit?: { damage: number; hp: number; maxHp: number; destroyed: boolean };
   success: boolean; loot: GatheringLoot[]; xpGained: number; rolls: number[];
   manifests: WorldCargoManifest[];

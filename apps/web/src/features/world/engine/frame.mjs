@@ -1,6 +1,6 @@
 import { renderMonsters } from './monsters.mjs';
 import { Engine } from 'noa-engine';
-import { createWorldMotion, integrateWorldMovement, worldMovementRules } from '@game/core';
+import { campfireBlock, createWorldMotion, integrateWorldMovement, worldMovementRules } from '@game/core';
 import { replayWorldInputs } from '../model/movement';
 import { projectWorldToNoa } from '../model/noa-projection';
 
@@ -103,7 +103,14 @@ function initialize(next) {
   });
   const canvas = document.querySelector('canvas'); canvas.tabIndex = 0; canvas.setAttribute('aria-label', 'Мир от первого лица');
   noa.container.element.addEventListener('pointerdown', event => {
-    if (!paused && document.pointerLockElement) { if (event.button === 0) firing = true; else if (event.button === 2) action('build'); }
+    if (paused || !document.pointerLockElement) return;
+    if (event.button === 0) {
+      const p = target();
+      const camp = p && projection.voxel(p) === projection.types.get(campfireBlock.id);
+      if (camp && !keys.has('ShiftLeft') && !keys.has('ShiftRight')) {
+        if (!locked) send('camp', { position: p });
+      } else firing = true;
+    } else if (event.button === 2) action('build');
   });
   document.addEventListener('pointerup', event => { if (event.button === 0) firing = false; });
   noa.container.element.addEventListener('pointercancel', () => { firing = false; });

@@ -1,5 +1,6 @@
 import { populateRegion, advanceMonsters, worldMonsterStepMs } from './monsters';
 import { applyWorldMovement, createWorldMotion, findWorldEntry, worldRegionSolid, worldBodyCollides, worldBodyIntersects, worldBodyGrounded, worldBlockVisible, worldSpawnPosition } from './movement';
+import { applySupply, campfireBlock, campRecipes, effortForHit, initialWorldCondition, restAtCamp, spendTravel, supplyRecipes } from './camp';
 import { validateWorldRecipePermit, waterFillingRecipe, worldBuildingRecipes } from './building';
 import type { ItemDefinition } from '../items';
 import type { GatheringLoot } from '../gathering/types';
@@ -63,10 +64,12 @@ export function applyWorldCommand(input: VoxelWorld, rawCommand: WorldCommand, a
   if (command.expectedRevision !== input.revision) throw new Error('Конфликт ревизии мира');
   if (input.revision >= Number.MAX_SAFE_INTEGER) throw new Error('Исчерпана ревизия мира');
   const { action } = command;
-  if (action.type !== 'harvest' && action.type !== 'build' && action.type !== 'fill' && action.type !== 'collect' && !actor.isLeader)
+  if (action.type !== 'harvest' && action.type !== 'build' && action.type !== 'fill' && action.type !== 'camp'
+    && action.type !== 'supply' && action.type !== 'rest' && action.type !== 'collect' && !actor.isLeader)
     throw new Error('Перемещением и завершением экспедиции управляет лидер');
   const state = structuredClone(input);
   const location = state.location!;
+  const condition = () => ((location.conditions ??= {})[actor.characterId] ??= initialWorldCondition());
   const outcome: WorldOutcome = { type: action.type, success: true, loot: [], xpGained: 0, rolls: [], manifests: [] };
   if (action.type === 'collect') {
     const gatherer = state.gatherers.find(entry => entry.characterId === actor.characterId && entry.playerId === actor.playerId);
@@ -124,6 +127,7 @@ export function applyWorldCommand(input: VoxelWorld, rawCommand: WorldCommand, a
       if (action.type === 'move') {
         const next = applyWorldMovement(region, position, location.motion, action.frames, scale, movement.usedAt);
         location.position = next.position; location.motion = next.motion;
+        if (next.metres || next.jumps) spendTravel(condition(), next.metres, next.jumps);
       }
       const clock = location.monsterClock;
       const canStep = !clock || movement.usedAt - clock.at >= worldMonsterStepMs;
@@ -141,8 +145,34 @@ export function applyWorldCommand(input: VoxelWorld, rawCommand: WorldCommand, a
       if (worldBlockAt(region, p) !== null || worldBodyIntersects(position, p, state.settings.blockSizeMeters)) throw new Error('Место строительства занято');
       if (worldBodyIntersects(worldSpawnPosition(region.spawn), p, state.settings.blockSizeMeters)) throw new Error('Нельзя перекрывать точку входа');
       if (!voxelNeighbors(p).some(next => insideRegion(region, next) && worldVoxelSolid(region, next))) throw new Error('Нужна опора для постройки');
+      if (recipe.blockId === campfireBlock.id) {
+        if (p.y < 1 || !worldVoxelSolid(region, { ...p, y: p.y - 1 })) throw new Error('Для костра нужна опора снизу');
+        // Expeditions created before campfires still use their saved catalogue.
+        if (!state.catalog.blocks.some(block => block.id === campfireBlock.id)) state.catalog.blocks.push(structuredClone(campfireBlock));
+      }
       if (!state.catalog.blocks.some(block => block.id === recipe.blockId)) throw new Error('Постройка отсутствует в каталоге мира');
       writeWorldBlock(region, p, recipe.blockId); region.revision++;
+    } else if (action.type === 'camp' || action.type === 'rest' || action.type === 'supply') {
+      const camp = action.type === 'camp' ? campRecipes.find(recipe => recipe.id === action.recipeId) : undefined;
+      if (action.type !== 'supply') {
+        const p = action.position;
+        const station = action.type === 'rest' ? campfireBlock.id : camp?.station;
+        if (!station || !insideRegion(region, p) || worldBlockAt(region, p) !== station
+          || !worldBlockVisible(region, position, p, state.settings.blockSizeMeters))
+          throw new Error('Подойдите к открытому костру');
+      }
+      const gatherer = actorGatherer(state, actor);
+      if (action.type === 'rest') restAtCamp(condition());
+      else {
+        const supply = action.type === 'supply' ? supplyRecipes.find(recipe => recipe.id === action.recipeId) : undefined;
+        const recipe = supply ?? camp;
+        if (!recipe) throw new Error('Неизвестный рецепт припасов');
+        validateWorldRecipePermit(recipePermit, recipe.id, actor.characterId);
+        checkCargoCapacity(state, gatherer, recipe.outputs.reduce((sum, output) => sum + output.quantity, 0));
+        if (supply) applySupply(condition(), supply);
+        for (const output of recipe.outputs) addWorldLoot(gatherer.cargo, output);
+        outcome.loot = recipe.outputs.map(output => ({ ...output }));
+      }
     } else if (action.type === 'fill') {
       validateWorldRecipePermit(recipePermit, waterFillingRecipe.id, actor.characterId);
       const p = action.position;
@@ -172,7 +202,9 @@ export function applyWorldCommand(input: VoxelWorld, rawCommand: WorldCommand, a
       outcome.success = minigame({ resourceId: block.harvest.resourceId, resourceType: block.harvest.resourceType,
         resourceLevel: block.harvest.level, methodId: tool.toolClassId });
       if (outcome.success) {
-        const health = worldBlockHealth(region, action.position, block), hp = Math.max(0, health.hp - tool.power);
+        const health = worldBlockHealth(region, action.position, block);
+        const power = Math.max(1, Math.floor(tool.power * effortForHit(condition())));
+        const hp = Math.max(0, health.hp - power);
         (region.lastHitAt ??= {})[actor.characterId] = tool.usedAt;
         outcome.hit = { damage: health.hp - hp, hp, maxHp: health.maxHp, destroyed: hp === 0 };
         if (hp > 0) {

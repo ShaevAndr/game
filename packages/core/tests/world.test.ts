@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  advanceMonsters, applyWorldCommand, canStandInWorld, worldVoxel, createVoxelWorld, defaultWorldSettings, generateWorldMap,
+  advanceMonsters, applyWorldCommand, findWorldRecipe, canStandInWorld, worldVoxel, createVoxelWorld, defaultWorldSettings, generateWorldMap,
   generateWorldRegion, initialWorldCatalog, itemDefinitionSchema, seedContent, validateWorldCatalog,
   resolveWorldTool, voxelNeighbors, insideRegion, worldBlockAt, worldCommandSchema, worldRegionSolid, worldSettingsSchema, worldView, writeWorldBlock, waterFillingRecipe,
   type InventoryState, type ItemDefinition, type VoxelPosition, type VoxelWorld, type WorldAction, type WorldActor, type WorldMonster, type WorldRecipePermit, type WorldTool,
@@ -571,4 +571,58 @@ test('the mountain golem abandons pursuit at the edge and returns to its post', 
   }
   advanceMonsters(region, [golem], { ...post, x: post.x + 7 }, .5, 8);
   assert.deepEqual(golem.position, post);
+});
+
+test('campfire recipes require an accessible station but only reserve their ingredients', () => {
+  let world = enter();
+  const region = currentRegion(world);
+  const position = { ...worldVoxel(world.location!.position!), x: Math.floor(world.location!.position!.x) + 2 };
+  for (let x = position.x - 1; x <= position.x; x++) for (let y = position.y; y <= position.y + 3; y++)
+    writeWorldBlock(region, { x, y, z: position.z }, null);
+  writeWorldBlock(region, { ...position, y: position.y - 1 }, 'soil');
+  // The campfire can be built with a saved catalogue that predates the block.
+  world.catalog.blocks = world.catalog.blocks.filter(block => block.id !== 'campfire');
+  const action = (input: WorldAction, who = actor) => {
+    const recipe = 'recipeId' in input ? findWorldRecipe(input.recipeId) : undefined;
+    const permit = recipe && 'recipeId' in input ? { ownerCharacterId: who.characterId, recipeId: input.recipeId,
+      materials: recipe.ingredients.map((cost, index) => ({ ...cost, instanceId: `item-${index}`, reservationId: `reservation-${index}` })) } : undefined;
+    return applyWorldCommand(world, { operationId, expectedRevision: world.revision, action: input }, who, undefined, undefined, permit);
+  };
+  assert.throws(() => action({ type: 'camp', position, recipeId: 'roast-meat' }, member), /костру/);
+  world = action({ type: 'build', position, recipeId: 'build-campfire' }).state;
+  assert.equal(worldBlockAt(currentRegion(world), position), 'campfire');
+  const cooked = action({ type: 'camp', position, recipeId: 'roast-meat' }, member);
+  assert.deepEqual(cooked.outcome.loot, [{ itemId: 'roasted-meat', quantity: 1 }]);
+  world = cooked.state;
+  const fired = action({ type: 'camp', position, recipeId: 'fire-clay-flasks' }, member);
+  assert.deepEqual(fired.outcome.loot, [{ itemId: 'clay-flask', quantity: 2 }]);
+  world = fired.state;
+  assert.equal(worldBlockAt(currentRegion(world), position), 'campfire');
+  assert.equal('conditions' in worldView(world, member).location!, false);
+});
+
+test('supplies and rest affect only their owner and persist across leaving the site', () => {
+  let world = enter();
+  world.location!.conditions = { [member.characterId]: { satiety: 20, hydration: 20, stamina: 30, mealHits: 0 } };
+  const position = { ...worldVoxel(world.location!.position!), x: Math.floor(world.location!.position!.x) + 2 };
+  const region = currentRegion(world);
+  for (let x = position.x - 1; x <= position.x; x++) for (let y = position.y; y <= position.y + 3; y++)
+    writeWorldBlock(region, { x, y, z: position.z }, null);
+  writeWorldBlock(region, position, 'campfire');
+  function useSupply(recipeId: string) {
+    const ingredients = findWorldRecipe(recipeId)!.ingredients;
+    const permit = { ownerCharacterId: member.characterId, recipeId, materials: ingredients.map(ingredient => ({
+      ...ingredient, instanceId: 'supply', reservationId: 'hold',
+    })) };
+    return applyWorldCommand(world, { operationId, expectedRevision: world.revision, action: { type: 'supply', recipeId } }, member, undefined, undefined, permit);
+  }
+  world = useSupply('eat-roast').state;
+  assert.deepEqual(worldView(world, member).condition, { satiety: 65, hydration: 20, stamina: 50, mealHits: 8 });
+  const drink = useSupply('drink-water');
+  assert.deepEqual(drink.outcome.loot, [{ itemId: 'clay-flask', quantity: 1 }]);
+  world = drink.state;
+  world = command(world, { type: 'rest', position }, member).state;
+  assert.deepEqual(worldView(world, member).condition, { satiety: 65, hydration: 80, stamina: 100, mealHits: 8 });
+  assert.equal(worldView(world, actor).condition?.hydration, 100);
+  assert.deepEqual(command(world, { type: 'leave' }).state.location!.conditions, world.location!.conditions);
 });

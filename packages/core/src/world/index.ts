@@ -7,6 +7,7 @@ export * from './rules';
 export * from './view';
 export * from './tools';
 export * from './building';
+export * from './camp';
 export * from './protocol';
 export * from './cargo';
 export * from './movement';

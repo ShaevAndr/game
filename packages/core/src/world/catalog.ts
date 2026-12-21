@@ -1,3 +1,4 @@
+import { campfireBlock } from './camp';
 import type { WorldCatalog, WorldSettings } from './types';
 
 export const defaultWorldSettings: WorldSettings = {
@@ -69,6 +70,7 @@ export const initialWorldCatalog: WorldCatalog = {
       resourceId: 'world-snow', resourceType: 'mineral', level: 1, allowedToolClassIds: ['shovel', 'pickaxe'],
       drops: [{ itemId: 'snow-chunk', quantity: 1, chanceBps: 10000 }],
     } },
+    campfireBlock,
   ],
   biomes: [{
     id: 'forest', name: 'Шепчущий лес', weight: 1,

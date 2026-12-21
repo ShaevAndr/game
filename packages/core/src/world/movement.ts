@@ -1,3 +1,4 @@
+import { travelledMetres } from './camp';
 import type { VoxelPosition, WorldPosition, WorldMotion, WorldInputFrame, WorldRegion } from './types';
 import { worldVoxelSolid } from './voxels';
 
@@ -73,12 +74,17 @@ export function applyWorldMovement(region: WorldRegion, p: WorldPosition, saved:
   const duration = frames.length * worldMovementRules.frameMs;
   const clock = Math.max(motion.simulatedAt ?? usedAt - duration, usedAt - worldMovementRules.frameMs * worldMovementRules.maxFrames);
   if (!Number.isSafeInteger(usedAt) || usedAt < 0 || duration > usedAt - clock + worldMovementRules.frameMs) throw new Error('Слишком частые команды движения');
+  let metres = 0, jumps = 0;
   for (const frame of frames) {
     if (frame.sequence !== motion.sequence + 1) throw new Error('Нарушена последовательность движения');
+    const before = position;
+    const jump = frame.jump && worldBodyGrounded(position, solid, scale);
     ({ position, motion } = integrateWorldMovement(position, motion, frame, solid, scale));
+    metres += travelledMetres(before, position, scale);
+    if (jump && position.y > before.y) jumps++;
   }
   motion.simulatedAt = clock + duration;
-  return { position, motion };
+  return { position, motion, metres, jumps };
 }
 export function worldBlockReachable(p: WorldPosition, target: VoxelPosition, scale: number) {
   const eye = { x: p.x, y: p.y + worldMovementRules.heightMeters / scale * .9, z: p.z };
