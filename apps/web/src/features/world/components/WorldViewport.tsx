@@ -1,7 +1,9 @@
 import { worldInputFrameSchema } from '@game/core';
 import { useEffect, useRef, useState } from 'react';
+import type { LocalWorldDayClock } from '../model/day-clock';
 import type { VoxelPosition, WorldView, WorldMotion, WorldInputFrame } from '@game/core';
 interface Props {
+  clock: LocalWorldDayClock | null;
   monsters: import('@game/core').WorldMonster[]; onFight: () => void;
   region: NonNullable<WorldView['region']>; position: VoxelPosition; revision: number; locked: boolean; paused: boolean;
   motion: WorldMotion | null; motionReset: number; movementEnabled: boolean;
@@ -19,12 +21,12 @@ export function WorldViewport(props: Props) {
     const target = frame.current?.contentWindow;
     if (!target) return;
     const { region, position, motion, motionReset, movementEnabled, revision, locked, paused, targetInfo, targetHp, targetMaxHp } = current.current;
-    target.postMessage({ channel: 'game-world', type: 'snapshot', monsters: current.current.monsters,
+    target.postMessage({ channel: 'game-world', type: 'snapshot', clock: current.current.clock, monsters: current.current.monsters,
       ...(includeRegion || sentRegion.current !== region.revision ? { region } : {}),
       position, motion, motionReset, movementEnabled, revision, locked, paused, targetInfo, targetHp, targetMaxHp }, location.origin);
     sentRegion.current = region.revision;
   };
-  useEffect(() => { sync(); }, [props.region, props.position, props.revision, props.locked, props.paused, props.targetInfo, props.targetHp, props.targetMaxHp, props.motion, props.motionReset, props.movementEnabled]);
+  useEffect(() => { sync(); }, [props.clock, props.region, props.position, props.revision, props.locked, props.paused, props.targetInfo, props.targetHp, props.targetMaxHp, props.motion, props.motionReset, props.movementEnabled]);
   useEffect(() => {
     const receive = (event: MessageEvent) => {
       if (event.origin !== location.origin || event.source !== frame.current?.contentWindow || event.data?.channel !== 'game-world') return;

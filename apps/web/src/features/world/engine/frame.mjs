@@ -1,3 +1,4 @@
+import { createWorldLighting } from './lighting.mjs';
 import { renderMonsters } from './monsters.mjs';
 import { Engine } from 'noa-engine';
 import { campfireBlock, createWorldMotion, integrateWorldMovement, worldMovementRules } from '@game/core';
@@ -5,7 +6,7 @@ import { replayWorldInputs } from '../model/movement';
 import { projectWorldToNoa } from '../model/noa-projection';
 
 // Rendering and input only: shared pure physics predicts, REST confirms every input batch.
-let noa, snapshot, projection, paused = false, locked = true, enabled = false, firing = false, jumpQueued = false;
+let noa, lighting, snapshot, projection, paused = false, locked = true, enabled = false, firing = false, jumpQueued = false;
 let lastHit = 0, previousTarget = '', eyeHeight = 0, accumulator = 0, predicted, previous, baseline;
 let inputs = [], awaiting = false, sentUntil = 0;
 const registered = new Set(), keys = new Set();
@@ -59,6 +60,7 @@ function initialize(next) {
     chunkSize: 16, chunkAddDistance: [3, 1], chunkRemoveDistance: [4, 2], blockTestDistance: worldMovementRules.reachMeters / scale + 1,
     maxRenderRate: 60, stickyPointerLock: false, playerShadowComponent: false, clearColor: [.58, .76, .87], preventDefaults: true, silent: true,
     bindings: {} });
+  lighting = createWorldLighting(noa, scale);
   for (const component of ['receivesInputs', 'movement', 'physics']) noa.entities.removeComponent(noa.playerEntity, component);
   eyeHeight = worldMovementRules.heightMeters / scale * .9;
   noa.entities.removeComponent(noa.camera.cameraTarget, 'followsEntity');
@@ -84,6 +86,7 @@ function initialize(next) {
     const p = { x: previous.x + (predicted.position.x - previous.x) * alpha, y: previous.y + (predicted.position.y - previous.y) * alpha, z: previous.z + (predicted.position.z - previous.z) * alpha };
     noa.entities.setPosition(noa.playerEntity, [p.x, p.y, p.z]);
     noa.entities.setPosition(noa.camera.cameraTarget, [p.x, p.y + eyeHeight, p.z]);
+    lighting.update(snapshot.clock, p);
     renderMonsters(noa, snapshot.monsters ?? [], dt);
     const positionInfo = document.querySelector('#position-info');
     positionInfo.textContent = `X ${(p.x * scale).toFixed(2)} · Y ${(p.y * scale).toFixed(2)} · Z ${(p.z * scale).toFixed(2)} м`;
@@ -127,6 +130,7 @@ function sync(next) {
     const old = projection;
     projection = projectWorldToNoa(next.region, next.position, old?.types);
     if (!noa) initialize(next);
+    lighting.setBlocks(next.region.blocks);
     for (const block of next.region.palette) if (!registered.has(block.id)) {
       const rgb = block.color.match(/[a-f\d]{2}/gi).map(value => parseInt(value, 16) / 255);
       noa.registry.registerMaterial(block.id, { color: block.liquid ? [...rgb, .68] : rgb });

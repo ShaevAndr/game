@@ -8,6 +8,7 @@ export * from './view';
 export * from './tools';
 export * from './building';
 export * from './camp';
+export * from './daylight';
 export * from './protocol';
 export * from './cargo';
 export * from './movement';

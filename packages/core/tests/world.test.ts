@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  advanceMonsters, applyWorldCommand, findWorldRecipe, canStandInWorld, worldVoxel, createVoxelWorld, defaultWorldSettings, generateWorldMap,
+  advanceMonsters, applyWorldCommand, worldDaylight, worldDayDurationMs, findWorldRecipe, canStandInWorld, worldVoxel, createVoxelWorld, defaultWorldSettings, generateWorldMap,
   generateWorldRegion, initialWorldCatalog, itemDefinitionSchema, seedContent, validateWorldCatalog,
   resolveWorldTool, voxelNeighbors, insideRegion, worldBlockAt, worldCommandSchema, worldRegionSolid, worldSettingsSchema, worldView, writeWorldBlock, waterFillingRecipe,
   type InventoryState, type ItemDefinition, type VoxelPosition, type VoxelWorld, type WorldAction, type WorldActor, type WorldMonster, type WorldRecipePermit, type WorldTool,
@@ -625,4 +625,41 @@ test('supplies and rest affect only their owner and persist across leaving the s
   assert.deepEqual(worldView(world, member).condition, { satiety: 65, hydration: 80, stamina: 100, mealHits: 8 });
   assert.equal(worldView(world, actor).condition?.hydration, 100);
   assert.deepEqual(command(world, { type: 'leave' }).state.location!.conditions, world.location!.conditions);
+});
+
+test('the world clock starts at eight and tracks the same solar cycle after snapshot reload', () => {
+  const startedAt = 150_000;
+  const newWorld = createVoxelWorld({ id: 'sun', partyId: actor.partyId, seed: 2, dayStartedAt: startedAt,
+    catalog: initialWorldCatalog, settings: settings(), items: seedContent.items, gatherers: gatherers() });
+  const inside = command(newWorld, { type: 'enter' }).state;
+  const saved = worldView(JSON.parse(JSON.stringify(inside)) as VoxelWorld, actor);
+  assert.equal(saved.dayStartedAt, startedAt);
+  const at = (hours: number) => worldDaylight(saved.dayStartedAt!, startedAt + hours * worldDayDurationMs / 24);
+  assert.equal(at(0).minute, 480);
+  assert.equal(at(4).elevation, 1);
+  assert.equal(at(10).phase, 'dusk');
+  assert.equal(at(14).phase, 'night');
+  assert.equal(at(16).minute, 0);
+  assert.equal(at(16).day, 2);
+  assert.equal(at(22).phase, 'dawn');
+  assert.deepEqual(at(24), { ...at(0), day: 2 });
+});
+
+test('a torch uses the building reserve and lights can be placed in existing snapshots', () => {
+  const state = enter();
+  const region = currentRegion(state);
+  const feet = worldVoxel(state.location!.position!);
+  const position = { ...feet, x: feet.x + 2 };
+  for (let x = feet.x + 1; x <= position.x; x++) for (let y = feet.y; y <= feet.y + 3; y++)
+    writeWorldBlock(region, { x, y, z: feet.z }, null);
+  writeWorldBlock(region, { ...position, y: position.y - 1 }, 'stone');
+  state.catalog.blocks = state.catalog.blocks.filter(block => block.id !== 'torch');
+  const recipe = findWorldRecipe('build-torch')!;
+  const request = { operationId, expectedRevision: state.revision, action: { type: 'build' as const, position, recipeId: recipe.id } };
+  const permit = { ownerCharacterId: actor.characterId, recipeId: recipe.id,
+    materials: recipe.ingredients.map((cost, index) => ({ ...cost, instanceId: `item-${index}`, reservationId: `reservation-${index}` })) };
+  assert.throws(() => applyWorldCommand(state, request, actor), /не зарезервированы/);
+  const next = applyWorldCommand(state, request, actor, undefined, undefined, permit).state;
+  assert.equal(worldBlockAt(currentRegion(next), position), 'torch');
+  assert.ok(worldView(next, actor).region?.palette.some(block => block.id === 'torch'));
 });

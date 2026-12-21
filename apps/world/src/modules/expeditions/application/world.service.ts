@@ -43,7 +43,7 @@ export class WorldService {
       const progress = await this.repository.progress(request.members, context);
       if (progress.some(entry => entry.playerId !== request.members.find(member => member.characterId === entry.characterId)!.playerId))
         throw new ForbiddenException('Владелец прогресса не совпадает');
-      const state = createVoxelWorld({ id: request.worldId, partyId: request.actor.partyId, seed: randomInt(0x100000000),
+      const state = createVoxelWorld({ id: request.worldId, partyId: request.actor.partyId, seed: randomInt(0x100000000), dayStartedAt: Date.now(),
         catalog: initialWorldCatalog, settings: defaultWorldSettings, items: seedContent.items, gatherers: progress });
       if (!await this.repository.create({ state, members: request.members, ownerPlayerId: request.actor.playerId, ownerCharacterId: request.actor.characterId, partyRevision: 0, ownerFence: 0 }, context))
         throw new ConflictException('Этот ID мира уже занят');

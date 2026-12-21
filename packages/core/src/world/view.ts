@@ -6,13 +6,14 @@ import { insideRegion, isWorldLiquid, voxelIndex, voxelNeighbors, worldBlockAt, 
 import type { WorldMember } from './protocol';
 
 export interface WorldExpeditionView extends WorldView {
+  dayClock?: import('./daylight').WorldDayClock;
   encounters?: { id: string; cellId: string; kind: import('./monsters').Species; participantIds: string[]; pendingTrophyCharacterIds: string[]; active: boolean }[];
   partyRevision: number; ownerFence: number; leaderPlayerId: string; members: WorldMember[];
 }
 export interface CurrentWorldExpedition { worldId: string | null; state: 'active' | 'closing' | null }
 
 export interface WorldView {
-  id: string; revision: number; status: VoxelWorld['status']; map: WorldCell[];
+  id: string; revision: number; dayStartedAt?: number; status: VoxelWorld['status']; map: WorldCell[];
   biomes: { id: string; name: string }[];
   location: Omit<NonNullable<VoxelWorld['location']>, 'monsterClock' | 'conditions'> | null; condition?: WorldCondition; cargo: GatheringLoot[]; xp: number; cargoCapacity: number;
   region: null | {
@@ -64,7 +65,7 @@ export function worldView(state: VoxelWorld, actor: WorldActor): WorldView {
     if (location.motion) delete location.motion.simulatedAt;
   }
   return {
-    id: state.id, revision: state.revision, status: state.status, map: structuredClone(state.map),
+    id: state.id, revision: state.revision, dayStartedAt: state.dayStartedAt, status: state.status, map: structuredClone(state.map),
     biomes: state.catalog.biomes.map(({ id, name }) => ({ id, name })),
     location, ...(snapshot ? { condition: structuredClone(state.location!.conditions?.[actor.characterId] ?? initialWorldCondition()) } : {}),
     cargo: structuredClone(gatherer?.cargo ?? []),

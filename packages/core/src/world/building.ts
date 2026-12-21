@@ -1,3 +1,4 @@
+import { torchBlock } from './daylight';
 import { campfireBlock, campRecipes, supplyRecipes } from './camp';
 import type { WorldRecipePermit } from './types';
 export const worldBuildingRecipes = [
@@ -5,6 +6,8 @@ export const worldBuildingRecipes = [
   { id: 'wooden-block', name: 'Деревянный блок', blockId: 'planks', ingredients: [{ itemId: 'oak-wood', quantity: 8 }, { itemId: 'tree-resin', quantity: 1 }] },
   { id: 'build-campfire', name: campfireBlock.name, blockId: campfireBlock.id,
     ingredients: [{ itemId: 'oak-wood', quantity: 2 }, { itemId: 'flint', quantity: 2 }] },
+  { id: 'build-torch', name: torchBlock.name, blockId: torchBlock.id,
+    ingredients: [{ itemId: 'oak-wood', quantity: 1 }, { itemId: 'tree-resin', quantity: 1 }] },
 ];
 export const waterFillingRecipe = {
   id: 'fill-water-flask',

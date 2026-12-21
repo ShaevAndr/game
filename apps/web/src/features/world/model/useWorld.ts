@@ -5,6 +5,7 @@ import { ApiError } from '../../../shared/api/http';
 import { operationId } from '../../../shared/api/operation-id';
 import { inventoryApi } from '../../inventory/api/inventory.api';
 import { worldApi } from '../api/world.api';
+import { monotonicEpoch, type LocalWorldDayClock } from './day-clock';
 import { parsePendingWorldCommand, pendingOperationId, type PendingWorldCommand } from './commands';
 
 export function useWorld(playerId: string, characterId: string, party: Party | null, onChanged: () => Promise<void>, onRoom: (id: string) => void) {
@@ -12,6 +13,7 @@ export function useWorld(playerId: string, characterId: string, party: Party | n
   const [view, setView] = useState<WorldExpeditionView | null>(null), [inventory, setInventory] = useState<InventoryView | null>(null);
   const [cargo, setCargo] = useState<WorldCargoDocument[]>([]), [ready, setReady] = useState(false), [stale, setStale] = useState(true);
   const [error, setError] = useState(''), [loadError, setLoadError] = useState(''), [cargoError, setCargoError] = useState(''), [inventoryError, setInventoryError] = useState('');
+  const [clock, setClock] = useState<(LocalWorldDayClock & { worldId: string }) | null>(null);
   const [motionReset, setMotionReset] = useState(0);
   const [busy, setBusy] = useState(false), [pending, setPending] = useState<PendingWorldCommand | null>(() => {
     try { return parsePendingWorldCommand(sessionStorage.getItem(key)); } catch { return null; }
@@ -39,6 +41,8 @@ export function useWorld(playerId: string, characterId: string, party: Party | n
         const snapshot = current.worldId ? await worldApi.get(current.worldId, signal) : null;
         const next = snapshot?.status === 'closed' ? null : snapshot;
         if (live()) {
+          if (next?.dayClock) setClock({ ...next.dayClock, worldId: next.id, receivedAt: monotonicEpoch() });
+          else setClock(null);
           setView(previous => previous?.id === next?.id && previous?.revision === next?.revision && previous?.partyRevision === next?.partyRevision && JSON.stringify(previous?.encounters) === JSON.stringify(next?.encounters) ? previous : next);
           setStale(current.state === 'closing'); setLoadError(''); setReady(true);
         }
@@ -174,7 +178,7 @@ export function useWorld(playerId: string, characterId: string, party: Party | n
     fight();
   }, [view, busy, pending, stale, active, contact, playerId, contactKey, group]);
   const trophies = view?.encounters?.filter(row => row.pendingTrophyCharacterIds.includes(characterId)) ?? [];
-  return { trophies, characterId, onRoom, monsters, contact, active, fight, choosingRoster, startFight,
+  return { clock: clock?.worldId === view?.id ? clock : null, trophies, characterId, onRoom, monsters, contact, active, fight, choosingRoster, startFight,
     declineRoster: () => { if (!sending.current) setRosterOpen(false); }, view, inventory, cargo, ready, stale, error: error || loadError, cargoError, inventoryError, busy, motionReset, moving: busy && pending?.kind === 'action' && ['move', 'idle'].includes(pending.command.action.type), pending: !!pending && !busy, refresh: () => { void refresh(); },
     start: () => { if (!pendingRef.current && !sending.current) void send({ kind: 'start', request: { worldId: operationId(), operationId: operationId() } }); },
     act: (action: WorldAction) => { const current = viewRef.current;

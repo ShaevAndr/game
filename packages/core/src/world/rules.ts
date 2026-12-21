@@ -1,3 +1,4 @@
+import { torchBlock } from './daylight';
 import { populateRegion, advanceMonsters, worldMonsterStepMs } from './monsters';
 import { applyWorldMovement, createWorldMotion, findWorldEntry, worldRegionSolid, worldBodyCollides, worldBodyIntersects, worldBodyGrounded, worldBlockVisible, worldSpawnPosition } from './movement';
 import { applySupply, campfireBlock, campRecipes, effortForHit, initialWorldCondition, restAtCamp, spendTravel, supplyRecipes } from './camp';
@@ -13,7 +14,7 @@ import { insideRegion, isWorldLiquid, voxelNeighbors, worldBlockAt, worldBlockHe
 import type { VoxelWorld, WorldActor, WorldCatalog, WorldGatherer, WorldOutcome, WorldSettings, WorldTool, WorldRecipePermit } from './types';
 
 export function createVoxelWorld(input: {
-  id: string; partyId: string; seed: number; catalog: WorldCatalog; settings: WorldSettings; items: ItemDefinition[];
+  id: string; partyId: string; seed: number; dayStartedAt?: number; catalog: WorldCatalog; settings: WorldSettings; items: ItemDefinition[];
   /** Load the participants' persistent gathering XP before creating the expedition. */
   gatherers?: Omit<WorldGatherer, 'cargo'>[];
 }): VoxelWorld {
@@ -26,6 +27,7 @@ export function createVoxelWorld(input: {
     || gatherers.some(entry => !Number.isSafeInteger(entry.xp) || entry.xp < 0 || !entry.playerId || !entry.characterId)) throw new Error('Некорректный прогресс собирателей');
   return {
     id: input.id, partyId: input.partyId, seed: input.seed, generatorRevision: 1,
+    ...(input.dayStartedAt !== undefined ? { dayStartedAt: input.dayStartedAt } : {}),
     rngState: worldSeed(input.seed, `loot:${input.id}`), revision: 0, status: 'active', settings, catalog,
     map: generateWorldMap(input.seed, catalog, settings), regions: [],
     location: { cellId: `${Math.floor(settings.mapWidth / 2)}:${Math.floor(settings.mapDepth / 2)}`, position: null },
@@ -150,7 +152,10 @@ export function applyWorldCommand(input: VoxelWorld, rawCommand: WorldCommand, a
         // Expeditions created before campfires still use their saved catalogue.
         if (!state.catalog.blocks.some(block => block.id === campfireBlock.id)) state.catalog.blocks.push(structuredClone(campfireBlock));
       }
-      if (!state.catalog.blocks.some(block => block.id === recipe.blockId)) throw new Error('Постройка отсутствует в каталоге мира');
+      if (!state.catalog.blocks.some(block => block.id === recipe.blockId)) {
+        if (recipe.blockId === torchBlock.id) state.catalog.blocks.push(structuredClone(torchBlock));
+        else throw new Error('Постройка отсутствует в каталоге мира');
+      }
       writeWorldBlock(region, p, recipe.blockId); region.revision++;
     } else if (action.type === 'camp' || action.type === 'rest' || action.type === 'supply') {
       const camp = action.type === 'camp' ? campRecipes.find(recipe => recipe.id === action.recipeId) : undefined;

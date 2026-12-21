@@ -103,7 +103,11 @@ test('main server admits world commands against current parties and canonical re
       const invitation = await partyAction(a, { type: 'invite', targetPlayerId: b.account.id });
       await partyAction(b, { type: 'accept', invitationId: invitation.invitationId });
       assert.deepEqual(await call(b.token, '/world/expeditions/current'), { worldId, state: 'active' });
-      assert.deepEqual((await state(a)).location, (await state(b)).location);
+      const [leaderView, memberView] = await Promise.all([state(a), state(b)]);
+      assert.deepEqual(leaderView.location, memberView.location);
+      assert.equal(leaderView.dayClock?.startedAt, memberView.dayClock?.startedAt);
+      assert.equal(leaderView.dayStartedAt, leaderView.dayClock?.startedAt);
+      assert.ok(leaderView.dayClock && leaderView.dayClock.serverTime >= leaderView.dayClock.startedAt);
       await call(b.token, `${path}/actions`, { operationId: randomUUID(), expectedRevision: (await state(b)).revision, action: { type: 'leave' } }, 403);
     });
 
@@ -271,7 +275,10 @@ test('main server admits world commands against current parties and canonical re
         assert.deepEqual(await call(a.token, `${path}/actions`, request), first);
         const damaged = await state(a); assert.equal(damaged.xp, before.xp);
         await call(a.token, `${path}/actions`, { ...request, operationId: randomUUID(), expectedRevision: damaged.revision, action: { ...request.action, toolInstanceId: pick } }, 400);
-        assert.deepEqual(await state(a), damaged);
+        const { dayClock: savedClock, ...saved } = damaged;
+        const { dayClock: restartedClock, ...restarted } = await state(a);
+        assert.equal(restartedClock?.startedAt, savedClock?.startedAt);
+        assert.deepEqual(restarted, saved);
         for (let hit = 2; hit <= 4; hit++) {
           const result = await call<WorldCommandResult>(a.token, `${path}/actions`, { ...request, operationId: randomUUID(), expectedRevision: (await state(a)).revision });
           assert.equal(result.outcome.hit?.hp, 100 - hit * 25);

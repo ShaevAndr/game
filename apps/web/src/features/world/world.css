@@ -60,3 +60,6 @@
 .world-camp-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
 .world-camp-tabs { margin-bottom: 12px; }
 #camp-panel-rest > p { margin-bottom: 8px; }
+
+.world-clock { color: #d4dfca; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.world-expedition-bar { flex-wrap: wrap; }

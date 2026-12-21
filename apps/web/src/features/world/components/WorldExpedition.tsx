@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { worldSpecies, type Party } from '@game/core';
 import type { useWorld } from '../model/useWorld';
 import type { useWorldControls } from '../model/useWorldControls';
+import { WorldClock } from './WorldClock';
 import { WorldRegion } from './WorldRegion';
 import { WorldMap } from './WorldMap';
 
@@ -20,6 +21,7 @@ export function WorldExpedition({ world, controls, party, onInventory }: Props) 
   if (!view) return null;
   return <>
       <div className="world-expedition-bar"><span className="world-live"><i className={world.stale ? 'stale' : ''}/>{world.stale ? 'Ожидаем обновления' : 'Отряд в экспедиции'}</span><span>{party?.members.length ?? view.members.length} в отряде · {isLeader ? 'Ты ведёшь группу' : `Ведёт ${leader?.characterName ?? 'лидер'}`}</span>
+        {world.clock && <WorldClock clock={world.clock} showDay={view.dayStartedAt !== undefined}/>}
         <span className="world-xp">{view.xp} XP добычи</span><button className="ghost" disabled={world.busy} onClick={world.refresh}>Обновить</button></div>
     <WorldRegion world={world} controls={controls} onInventory={onInventory}/>
     {world.trophies.map(row => <button key={row.id} onClick={() => world.onRoom(row.id)}>

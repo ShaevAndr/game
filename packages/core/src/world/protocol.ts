@@ -55,7 +55,7 @@ export interface WorldCommandResult {
   inventoryDelivery?: { status: 'imported' | 'available'; reason?: string };
   outcome: { type: WorldOutcome['type'] | 'start' | 'party'; success: boolean; hit?: WorldOutcome['hit']; loot: GatheringLoot[]; xpGained: number; manifestIds: string[] };
 }
-export type WorldDefinition = Pick<VoxelWorld, 'generatorRevision' | 'seed' | 'rngState' | 'catalog' | 'settings'>;
+export type WorldDefinition = Pick<VoxelWorld, 'generatorRevision' | 'seed' | 'rngState' | 'catalog' | 'settings' | 'dayStartedAt'>;
 export type WorldGeometry = Pick<VoxelWorld, 'map' | 'location'>;
 
 export function canonicalJson(value: unknown): string {

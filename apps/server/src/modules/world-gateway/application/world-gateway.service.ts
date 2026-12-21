@@ -116,7 +116,8 @@ export class WorldGatewayService implements OnModuleInit, OnModuleDestroy {
     });
     await access(); await this.drain(worldId);
     const snapshot = await this.remote.read(worldId, await access()) as WorldExpeditionView;
-    return { ...snapshot, encounters: await this.battles.encounters(worldId) };
+    const encounters = await this.battles.encounters(worldId);
+    return { ...snapshot, encounters, dayClock: { startedAt: snapshot.dayStartedAt ?? 0, serverTime: Date.now() } };
   }
   async encounter(session: AccountSession, worldId: string, raw: unknown) {
     const { kind, revision, partyRevision, participantIds } = publicWorldEncounterSchema.parse(raw);

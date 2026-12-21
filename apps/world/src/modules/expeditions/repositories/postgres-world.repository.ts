@@ -9,7 +9,7 @@ import type { WorldCommandResult, WorldDefinition, WorldMember } from '../../../
 import { WorldRepository, type WorldRecord } from '../ports/world.repository';
 
 const definition = (state: VoxelWorld): WorldDefinition => ({ generatorRevision: state.generatorRevision,
-  seed: state.seed, rngState: state.rngState, settings: state.settings, catalog: state.catalog });
+  seed: state.seed, dayStartedAt: state.dayStartedAt, rngState: state.rngState, settings: state.settings, catalog: state.catalog });
 
 @Injectable()
 export class PostgresWorldRepository extends WorldRepository {

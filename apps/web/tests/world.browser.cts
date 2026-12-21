@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
-import { applyWorldCommand, campfireBlock, createCharacter, createVoxelWorld, defaultWorldSettings, initialWorldCatalog, seedContent, worldView, writeWorldBlock,
+import { applyWorldCommand, campfireBlock, worldDayDurationMs, createCharacter, createVoxelWorld, defaultWorldSettings, initialWorldCatalog, seedContent, worldView, writeWorldBlock,
   characterFighter, newBattle, startBattle, type Battle, type WorldEncounterRequest, type Party, type VoxelWorld, type WorldCommand, type WorldCommandResult, type WorldCargoDocument, type WorldActor, findWorldRecipe, waterFillingRecipe, worldVoxel } from '@game/core';
 
 // Real Chromium/WebGL and the full application; the API fixture uses the shared pure world rules.
@@ -34,6 +34,8 @@ test('world screen: rendering, targeting, leader movement, recovery, cargo and m
   let flint = 8, resin = 2; const resources = new Map<string, number>(); let inventoryReads = 0; const movementErrors: string[] = [];
   let world: VoxelWorld | null = null, cargo: WorldCargoDocument[] = [], lostNext = false, hideReceipts = false, offline = false;
   let simulateIdle = true;
+  const epoch = Date.now();
+  let timeOffset = 0;
   let encounterBattle: Battle | undefined;
   const receipts = new Map<string, WorldCommandResult>(), actions: WorldCommand[] = [], errors: string[] = [];
   const screenshotDir = process.env.WORLD_UI_SCREENSHOT_DIR;
@@ -118,7 +120,7 @@ test('world screen: rendering, targeting, leader movement, recovery, cargo and m
     }
     if (path.startsWith('/world/expeditions/') && world) {
       if (offline) return send({ message: 'Сервис мира недоступен' }, 503);
-      return send({ ...worldView(world, actor()), partyRevision: party.revision, ownerFence: 1, leaderPlayerId: party.leaderPlayerId,
+      return send({ ...worldView(world, actor()), dayStartedAt: epoch, dayClock: { startedAt: epoch, serverTime: Date.now() + timeOffset }, partyRevision: party.revision, ownerFence: 1, leaderPlayerId: party.leaderPlayerId,
         members: party.members.map(({ playerId, characterId, membershipId }) => ({ playerId, characterId, membershipId })) });
     }
     return send({ message: `Unhandled test endpoint: ${path}` }, 404);
@@ -497,6 +499,26 @@ test('world screen: rendering, targeting, leader movement, recovery, cargo and m
     await page.getByRole('meter', { name: 'Вода', exact: true }).waitFor();
     await page.waitForFunction(() => document.querySelector<HTMLMeterElement>('meter[aria-label="Вода"]')?.value === 80);
     assert.deepEqual(world!.location!.conditions![character.id], { satiety: 75, hydration: 80, stamina: 100, mealHits: 8 });
+
+    // Read the same expedition in two phases without changing world revisions.
+    const skyBrightness = () => campCanvas.evaluate(canvas => {
+      const gl = (canvas as HTMLCanvasElement).getContext('webgl2')!;
+      const pixel = new Uint8Array(4);
+      gl.readPixels(Math.floor(gl.drawingBufferWidth / 2), gl.drawingBufferHeight - 8, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      return pixel[0] + pixel[1] + pixel[2];
+    });
+    timeOffset = worldDayDurationMs * 4 / 24 - (Date.now() - epoch);
+    const litRevision = world!.revision;
+    await page.reload();
+    await campFrame.locator('#world[data-day-phase="day"]').waitFor();
+    const daySky = await skyBrightness();
+    assert.ok(daySky > 300);
+    timeOffset = worldDayDurationMs * 14 / 24 - (Date.now() - epoch);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await campFrame.locator('#world[data-day-phase="night"]').waitFor();
+    assert.ok(await skyBrightness() < daySky * .55, 'the night sky renders substantially darker');
+    await page.getByLabel('Время экспедиции').filter({ hasText: 'Ночь' }).waitFor();
+    assert.equal(world!.revision, litRevision);
   } catch (error) {
     for (const frame of page.frames()) if (frame.url().includes('world.html')) console.error(JSON.stringify({
       trace: await frame.evaluate(() => (window as unknown as { worldInputTrace: unknown[] }).worldInputTrace),

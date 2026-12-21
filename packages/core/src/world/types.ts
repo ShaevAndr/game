@@ -65,6 +65,7 @@ export interface WorldGatherer {
 /** Internal aggregate; storage, membership authorization and command receipts are application concerns. */
 export interface VoxelWorld {
   id: string; partyId: string; generatorRevision: 1; seed: number; rngState: number;
+  dayStartedAt?: number;
   revision: number; status: 'active' | 'closed'; catalog: WorldCatalog; settings: WorldSettings;
   map: WorldCell[]; regions: WorldRegion[];
   location: { cellId: string; position: WorldPosition | null; monsters?: import('./monsters').WorldMonster[]; motion?: WorldMotion;
