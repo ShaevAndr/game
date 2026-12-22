@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Тихая пристань · Стихии</title>
+  <style>
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #102127; color: #f5f0df; }
+    body { font: 16px system-ui, sans-serif; }
+    canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+    #loading { position: absolute; inset: 0; display: grid; place-content: center; padding: 2rem; text-align: center; pointer-events: none; }
+    #loading[hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <canvas id="unity-canvas" tabindex="-1" aria-label="Личная база"></canvas>
+  <div id="loading" role="status" aria-live="polite">Загрузка базы…</div>
+  <script>
+    const canvas = document.querySelector('#unity-canvas');
+    const loading = document.querySelector('#loading');
+    const config = {
+      dataUrl: 'Build/{{{ DATA_FILENAME }}}',
+      frameworkUrl: 'Build/{{{ FRAMEWORK_FILENAME }}}',
+      codeUrl: 'Build/{{{ CODE_FILENAME }}}',
+      streamingAssetsUrl: 'StreamingAssets',
+      companyName: 'Elemental Tactics',
+      productName: 'Home Base',
+      productVersion: '1',
+      devicePixelRatio: Math.min(window.devicePixelRatio || 1, 1.5),
+    };
+    const loader = document.createElement('script');
+    loader.src = 'Build/{{{ LOADER_FILENAME }}}';
+    loader.onerror = () => { loading.textContent = 'Не удалось загрузить сборку Unity.'; };
+    loader.onload = () => {
+      createUnityInstance(canvas, config, progress => {
+        loading.textContent = 'Загрузка базы… ' + Math.round(progress * 100) + '%';
+      }).then(() => { loading.hidden = true; }).catch(() => {
+        loading.textContent = 'Не удалось запустить сцену. Проверьте поддержку WebGL 2 и обновите страницу.';
+      });
+    };
+    document.body.append(loader);
+  </script>
+</body>
+</html>

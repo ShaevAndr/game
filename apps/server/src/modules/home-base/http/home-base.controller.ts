@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Inject, Param, Post } from '@nestjs/common';
-import { homeBaseCommandSchema } from '@game/core';
+import { homeBaseBuilds, homeBaseCommandSchema, homeBasePlot, worldMovementRules } from '@game/core';
 import { z } from 'zod';
 import { OwnResources } from '../../../shared/http/account-access';
 import { HomeBaseService } from '../application/home-base.service';
@@ -13,6 +13,14 @@ export class HomeBaseController {
 
   @Get() get(@Param('id') characterId: string) {
     return this.base.get(id.parse(characterId));
+  }
+
+  @Get('scene') scene() {
+    return {
+      plot: homeBasePlot,
+      movement: worldMovementRules,
+      builds: Object.entries(homeBaseBuilds).map(([kind, build]) => ({ kind, ...build })),
+    };
   }
 
   @Post('actions') execute(@Param('id') characterId: string, @Body() input: unknown) {

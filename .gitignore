@@ -7,3 +7,13 @@ dist/
 *.log
 coverage/
 .local/
+
+apps/unity/Library/
+apps/unity/Temp/
+apps/unity/Logs/
+apps/unity/Obj/
+apps/unity/UserSettings/
+apps/unity/Assets/Generated/
+apps/unity/Assets/Generated.meta
+apps/unity/*.csproj
+apps/unity/*.sln

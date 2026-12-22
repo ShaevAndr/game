@@ -10,6 +10,7 @@
     "seed:playground": "tsx scripts/seed-playground.ts",
     "seed:equipment": "tsx scripts/seed-equipment.ts",
     "seed:world-map": "tsx scripts/seed-world-map.ts",
+    "seed:unity-base": "tsx scripts/seed-unity-base.ts",
     "test": "node --import tsx --test tests/*.test.ts",
     "test:migrations": "node --import tsx --test tests/migrations.integration.ts",
     "test:infrastructure": "node --import tsx --test tests/infrastructure.integration.ts",
