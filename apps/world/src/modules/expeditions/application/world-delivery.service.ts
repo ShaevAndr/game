@@ -33,7 +33,7 @@ export class WorldDeliveryService {
           if (delivery.sequence !== 1) throw new ConflictException('Экспедиция уже была создана');
           if (payload.actor.playerId !== payload.party.leaderPlayerId) throw new ForbiddenException('Создавать мир может лидер');
           const body = await this.worlds.startInTransaction({ worldId: delivery.worldId, operationId: payload.operationId,
-            actor: payload.actor, members: payload.party.members }, context);
+            actor: payload.actor, members: payload.party.members, ...(payload.destination ? { destination: payload.destination } : {}) }, context);
           const record = (await this.repository.load(delivery.worldId, context))!;
           record.partyRevision = payload.party.revision; record.ownerFence = 1;
           await this.repository.roster(record, context);

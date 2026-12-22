@@ -12,7 +12,7 @@ export class WorldJournalService {
   constructor(@Inject(WorldJournalRepository) private readonly repository: WorldJournalRepository) {}
   registration(worldId: string, context: TransactionContext) { return this.repository.registration(worldId, context); }
   active(partyId: string, context: TransactionContext) { return this.repository.active(partyId, context); }
-  create(worldId: string, partyId: string, context: TransactionContext) { return this.repository.create(worldId, partyId, context); }
+  create(worldId: string, partyId: string, context: TransactionContext, locationId?: string) { return this.repository.create(worldId, partyId, context, locationId); }
   operation(worldId: string, playerId: string, operationId: string, context: TransactionContext) { return this.repository.operation(worldId, playerId, operationId, context); }
   pending(worldId?: string, afterWorldId?: string) { return this.repository.pending(worldId, afterWorldId); }
   failure(id: string, message: string) { return this.repository.failure(id, message); }

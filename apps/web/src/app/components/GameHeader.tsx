@@ -4,7 +4,7 @@ const sections: { screen: GameScreen; label: string }[] = [
   { screen: 'arena', label: 'Арена' },
   { screen: 'skills', label: 'Навыки' },
   { screen: 'attributes', label: 'Характеристики' },
-  { screen: 'world', label: 'Мир' },
+  { screen: 'map', label: 'Карта мира' },
   { screen: 'base', label: 'База' },
   { screen: 'gathering', label: 'Вылазки' },
   { screen: 'crafting', label: 'Крафт' },
@@ -32,7 +32,7 @@ export function GameHeader({ screen, accountName, characterName, partySize, busy
     <nav aria-label="Основная навигация">
       {sections.map(section => <button key={section.screen}
         onClick={() => onNavigate(section.screen)}
-        className={screen === section.screen ? 'nav-active' : ''}>
+        className={screen === section.screen || screen === 'world' && section.screen === 'map' ? 'nav-active' : ''}>
         {section.label}
       </button>)}
     </nav>

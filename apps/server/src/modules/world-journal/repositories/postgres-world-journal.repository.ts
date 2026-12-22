@@ -7,8 +7,9 @@ import { WorldJournalRepository, type WorldJournalEntry, type WorldRegistration 
 @Injectable()
 export class PostgresWorldJournalRepository extends WorldJournalRepository {
   constructor(@Inject(Database) private readonly db: Database) { super(); }
-  private registrationView(row: { world_id: string; party_id: string; state: string; sequence: string | number }): WorldRegistration {
-    return { id: row.world_id, partyId: row.party_id, state: row.state as WorldRegistration['state'], sequence: Number(row.sequence) };
+  private registrationView(row: { world_id: string; party_id: string; location_id: string | null; state: string; sequence: string | number }): WorldRegistration {
+    return { id: row.world_id, partyId: row.party_id, state: row.state as WorldRegistration['state'], sequence: Number(row.sequence),
+      ...(row.location_id ? { locationId: row.location_id } : {}) };
   }
   async registration(worldId: string, context: TransactionContext) {
     const row = await this.db.session(context).selectFrom('world_journal_worlds').selectAll().where('world_id', '=', worldId).forUpdate().executeTakeFirst();
@@ -18,8 +19,9 @@ export class PostgresWorldJournalRepository extends WorldJournalRepository {
     const row = await this.db.session(context).selectFrom('world_journal_worlds').selectAll().where('party_id', '=', partyId).where('state', '!=', 'closed').forUpdate().executeTakeFirst();
     return row ? this.registrationView(row) : null;
   }
-  async create(worldId: string, partyId: string, context: TransactionContext) {
-    return !!await this.db.session(context).insertInto('world_journal_worlds').values({ world_id: worldId, party_id: partyId, state: 'active', sequence: 0 })
+  async create(worldId: string, partyId: string, context: TransactionContext, locationId?: string) {
+    return !!await this.db.session(context).insertInto('world_journal_worlds').values({ world_id: worldId, party_id: partyId,
+      location_id: locationId ?? null, state: 'active', sequence: 0 })
       .onConflict(conflict => conflict.doNothing()).returning('world_id').executeTakeFirst();
   }
   async append(entry: WorldJournalEntry, context: TransactionContext, state?: WorldRegistration['state']) {

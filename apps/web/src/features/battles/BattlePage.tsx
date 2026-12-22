@@ -8,6 +8,7 @@ import { useBattle } from './model/useBattle';
 
 interface Props {
   onWorld: () => void;
+  onMap: (id: string) => void;
   roomId: string;
   characterId: string;
   hasCharacter: boolean;
@@ -21,7 +22,7 @@ interface Props {
   refreshArena: () => Promise<void>;
 }
 
-export function BattlePage({ onWorld, roomId, characterId, hasCharacter, arena, busy, run, onError, onRoom, onChallenge, onChanged, refreshArena }: Props) {
+export function BattlePage({ onWorld, onMap, roomId, characterId, hasCharacter, arena, busy, run, onError, onRoom, onChallenge, onChanged, refreshArena }: Props) {
   const { battle, clockOffset, updateBattle, refreshBattle, animating, fieldMotion, missingRoomId } = useBattle(roomId, onError);
   useEffect(() => {
     if (missingRoomId !== roomId) return;
@@ -50,7 +51,9 @@ export function BattlePage({ onWorld, roomId, characterId, hasCharacter, arena, 
             updateBattle(await battlesApi.trophy(roomId, characterId)); await onChanged();
           }, refreshBattle)}>Получить трофеи</button>}
         <button className="ghost" onClick={onWorld}>← Вернуться в мир</button>
-      </> : <button className="ghost" onClick={() => onRoom('')}>← Все комнаты</button>}
+      </> : battle?.mapEncounter
+        ? <button className="ghost" onClick={() => onMap(battle.mapEncounter!.mapId)}>← Карта мира</button>
+        : <button className="ghost" onClick={() => onRoom('')}>← Все комнаты</button>}
     </div>
     {battle ? <BattleScreen
       key={battle.id} battle={battle} characterId={characterId} hasCharacter={hasCharacter}

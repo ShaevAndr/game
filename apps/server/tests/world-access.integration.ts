@@ -1,4 +1,4 @@
-import { worldVoxel } from '@game/core';
+import { defaultWorldMapId, worldMapCatalogSchema, worldVoxel, type WorldMapEntry, type WorldMapView } from '@game/core';
 import { ContentService } from '../src/modules/content/application/content.service';
 import { UnitOfWork as MainTransactions } from '../src/shared/application/unit-of-work';
 import { CharactersService } from '../src/modules/characters/application/characters.service';
@@ -17,6 +17,7 @@ import { writeWorldBlock, type Account, type AccountLogin, type Character, type 
 import { AppModule } from '../src/app.module';
 import { ValidationFilter } from '../src/shared/http/validation.filter';
 import { Database } from '../src/infrastructure/database/database.service';
+import { saveWorldMapCatalog } from '../src/infrastructure/database/seeds/world-maps';
 import { InventoryService } from '../src/modules/inventory/application/inventory.service';
 import { WorldRemote } from '../src/modules/world-gateway/ports/world-remote';
 import { WorldGatewayService } from '../src/modules/world-gateway/application/world-gateway.service';
@@ -201,7 +202,8 @@ test('main server admits world commands against current parties and canonical re
       await call(a.token, `${path}/actions`, wrongClass, 400);
       assert.equal((await state(a)).xp, 0);
       assert.equal((await main!.get(Database).sql.selectFrom('inventory_world_reservations').selectAll().execute()).length, 0);
-      await call(b.token, `${path}/actions`, request);
+      const latest = await makeMine(b, bShovel);
+      await call(b.token, `${path}/actions`, { ...latest, operationId: request.operationId });
       assert.equal((await state(b)).xp, 1); assert.deepEqual((await state(a)).cargo, []);
     });
 
@@ -503,6 +505,74 @@ test('main server admits world commands against current parties and canonical re
       assert.equal(record!.state.status, 'closed'); assert.deepEqual(record!.state.regions, []);
       assert.deepEqual(await newCargo(), [original.cargo]);
       await call(b.token, `${path}/actions`, { operationId: randomUUID(), expectedRevision: record!.state.revision, action: { type: 'enter' } }, 403);
+    });
+
+    await t.test('database maps launch the chosen region, party boss and dungeon with safe retries', async () => {
+      const leader = await addActor('Картограф'), guest = await addActor('Проводник');
+      const root = `/world-maps/${defaultWorldMapId}`;
+      const enter = (who: typeof leader, locationId: string, operationId = randomUUID(), status = 201, parent = root) =>
+        call<WorldMapEntry>(who.token, `${parent}/locations/${locationId}/enter`, { operationId }, status);
+      const firstMap = await call<WorldMapView>(leader.token, root);
+      assert.equal(firstMap.locations.length, 5);
+      await call('', root, undefined, 401);
+      const map = { id: 'hidden-shore', name: 'Скрытый берег', description: 'Дополнительная карта из базы', image: firstMap.image,
+        imageWidth: firstMap.imageWidth, imageHeight: firstMap.imageHeight };
+      const database = main!.get(Database);
+      const importData = worldMapCatalogSchema.parse({ maps: [map], locations: [
+        { id: 'shore-portal', mapId: defaultWorldMapId, name: 'Портал на берег', description: '', image: firstMap.image,
+          x: 9000, y: 4600, target: { kind: 'map', key: map.id } },
+        { id: 'shore-base', mapId: map.id, name: 'Мастерская', description: '', image: firstMap.image,
+          x: 5000, y: 5000, minimumLevel: 2, target: { kind: 'base', key: 'personal' } },
+      ] });
+      await database.run(context => saveWorldMapCatalog(database.session(context), importData));
+      const pointsOnly = worldMapCatalogSchema.parse({ ...importData, maps: [] });
+      await database.run(context => saveWorldMapCatalog(database.session(context), pointsOnly));
+      assert.deepEqual(await enter(leader, 'shore-portal'), { kind: 'map', mapId: map.id });
+      assert.equal((await call<WorldMapView>(leader.token, '/world-maps/' + map.id)).locations[0].name, 'Мастерская');
+      await enter(leader, 'shore-base', randomUUID(), 403, '/world-maps/' + map.id);
+      await enter(leader, 'shore-base', randomUUID(), 404);
+      assert.deepEqual(await enter(leader, 'home-camp'), { kind: 'base' });
+
+      const operationId = randomUUID();
+      const expedition = await enter(leader, 'copper-foothills', operationId);
+      assert.equal(expedition.kind, 'expedition');
+      if (expedition.kind !== 'expedition') assert.fail('Expected a 3D expedition');
+      assert.deepEqual(await enter(leader, 'copper-foothills', operationId), expedition);
+      assert.deepEqual(await call(leader.token, '/world/expeditions/current'), {
+        worldId: expedition.worldId, state: 'active', locationId: 'copper-foothills',
+      });
+      const snapshot = await call<WorldExpeditionView>(leader.token, `/world/expeditions/${expedition.worldId}`);
+      assert.equal(snapshot.destination?.profile, 'foothills');
+      assert.equal(snapshot.biomes[0].name, 'Медное предгорье');
+      await enter(leader, 'whispering-forest', randomUUID(), 409);
+
+      const invite = await partyAction(leader, { type: 'invite', targetPlayerId: guest.account.id });
+      await partyAction(guest, { type: 'accept', invitationId: invite.invitationId });
+      assert.deepEqual(await enter(guest, 'copper-foothills'), expedition);
+      await enter(guest, 'titan-pass', randomUUID(), 403);
+      const operation = randomUUID();
+      const boss = await enter(leader, 'titan-pass', operation);
+      assert.equal(boss.kind, 'battle');
+      if (boss.kind !== 'battle') assert.fail('Expected a battle');
+      assert.deepEqual(await enter(leader, 'titan-pass', operation), boss);
+      assert.deepEqual(await enter(guest, 'titan-pass'), boss);
+      let battle = await call<Battle>(guest.token, '/battles/' + boss.battleId);
+      assert.equal(battle.mapEncounter?.kind, 'world-boss');
+      assert.equal(battle.totalWaves, 1);
+      assert.deepEqual(battle.fighters.filter(f => !f.npc).map(f => f.characterId).sort(), [leader.hero.id, guest.hero.id].sort());
+      assert.ok(battle.fighters.some(f => f.npc && f.name === 'Гранитный титан' && f.stats.maxHp > 465));
+      for (const actor of [leader, guest]) if (battle.status === 'active' && battle.fighters.some(f => f.characterId === actor.hero.id && f.hp > 0)) {
+        battle = await call<Battle>(actor.token, `/battles/${boss.battleId}/actions`, {
+          characterId: actor.hero.id, version: battle.version, action: { type: 'surrender' },
+        });
+      }
+      const dungeon = await enter(leader, 'buried-vault');
+      assert.equal(dungeon.kind, 'battle');
+      if (dungeon.kind !== 'battle') assert.fail('Expected a dungeon');
+      const waves = await call<Battle>(leader.token, '/battles/' + dungeon.battleId);
+      assert.equal(waves.mapEncounter?.kind, 'dungeon');
+      assert.deepEqual(waves.content.balance.dungeonWaves, ['sentinel', 'wisp', 'warden']);
+      assert.equal(waves.totalWaves, 3);
     });
   } finally {
     if (main) await main.close(); if (world) await world.close();

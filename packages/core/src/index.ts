@@ -36,6 +36,7 @@ export * from './gathering';
 export * from './parties';
 export * from './world';
 export * from './home-base';
+export * from './world-map';
 
 export { matchPowerBps } from './combat/match-power';
 

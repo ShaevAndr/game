@@ -4,6 +4,7 @@ import { worldCommandSchema } from './config';
 import type { VoxelWorld, WorldOutcome, WorldPosition, WorldMotion } from './types';
 import type { GatheringLoot } from '../gathering/types';
 import { z } from 'zod';
+import { expeditionDestinationSchema } from '../world-map';
 
 export const worldIdSchema = z.string().uuid().transform(value => value.toLowerCase());
 export const worldIdentitySchema = z.object({
@@ -14,6 +15,7 @@ export const worldMemberSchema = worldIdentitySchema.omit({ partyId: true });
 export type WorldMember = z.infer<typeof worldMemberSchema>;
 export const startWorldSchema = z.object({
   worldId: worldIdSchema, operationId: worldIdSchema, actor: worldIdentitySchema,
+  destination: expeditionDestinationSchema.optional(),
   members: z.array(worldMemberSchema).min(1).max(6),
 }).strict().superRefine((value, ctx) => {
   for (const key of ['playerId', 'characterId', 'membershipId'] as const)
@@ -56,7 +58,7 @@ export interface WorldCommandResult {
   inventoryDelivery?: { status: 'imported' | 'available'; reason?: string };
   outcome: { type: WorldOutcome['type'] | 'start' | 'party'; success: boolean; hit?: WorldOutcome['hit']; loot: GatheringLoot[]; xpGained: number; manifestIds: string[] };
 }
-export type WorldDefinition = Pick<VoxelWorld, 'generatorRevision' | 'seed' | 'rngState' | 'catalog' | 'settings' | 'dayStartedAt'>;
+export type WorldDefinition = Pick<VoxelWorld, 'generatorRevision' | 'seed' | 'rngState' | 'catalog' | 'settings' | 'dayStartedAt' | 'destination'>;
 export type WorldGeometry = Pick<VoxelWorld, 'map' | 'location'>;
 
 export function canonicalJson(value: unknown): string {
@@ -85,7 +87,8 @@ export type WorldPartySnapshot = z.infer<typeof worldPartySchema>;
 export const worldDeliverySchema = z.object({
   id: worldIdSchema, worldId: worldIdSchema, sequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   payload: z.discriminatedUnion('kind', [
-    z.object({ kind: z.literal('start'), operationId: worldIdSchema, actor: worldIdentitySchema, party: worldPartySchema }).strict(),
+    z.object({ kind: z.literal('start'), operationId: worldIdSchema, actor: worldIdentitySchema, party: worldPartySchema,
+      destination: expeditionDestinationSchema.optional() }).strict(),
     z.object({ kind: z.literal('action'), request: executeWorldSchema, party: worldPartySchema }).strict(),
     z.object({ kind: z.literal('party'), party: worldPartySchema.nullable() }).strict(),
   ]),

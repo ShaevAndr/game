@@ -23,7 +23,7 @@ interface Props {
 }
 
 export function GameApp({ session, sessionBusy, sessionError, party, onCharacters, onAccount }: Props) {
-  const { screen, roomId, openRoom, openScreen } = useNavigation();
+  const { screen, roomId, mapId, openRoom, openScreen, openMap } = useNavigation();
   const sceneOpen = screen === 'world' || screen === 'base';
   const [error, setError] = useState('');
   const [inventoryOpen, setInventoryOpen] = useState(false);
@@ -55,9 +55,9 @@ export function GameApp({ session, sessionBusy, sessionError, party, onCharacter
       {(screen !== 'arena' || roomId) && <ArenaNotifications arena={game.arena} roomId={roomId}
         busy={busy} onRoom={onRoom} onAccept={arenaActions.accept} onDismiss={arenaActions.dismiss}/>}
       <div className="screen-content">
-        <GamePage screen={screen} roomId={roomId} session={session} game={game} party={party}
+        <GamePage screen={screen} roomId={roomId} mapId={mapId} session={session} game={game} party={party}
           arenaActions={arenaActions} busy={busy} run={perform} inventoryOpen={inventoryOpen}
-          onError={setError} onRoom={onRoom} onNavigate={onNavigate}/>
+          onError={setError} onRoom={onRoom} onNavigate={onNavigate} onMap={openMap}/>
       </div>
       {inventoryOpen && sceneOpen && <Modal title="Инвентарь" wide onClose={() => setInventoryOpen(false)}>
         <ErrorNotice message={error}/>

@@ -171,6 +171,7 @@ export interface BattleEncounter {
 }
 export interface Battle {
   encounter?: BattleEncounter;
+  mapEncounter?: import('./world-map').MapBattleEncounter;
   id: string; name: string; kind: BattleKind; rule: Rule; status: 'waiting' | 'active' | 'finished';
   combatVersion: 1; skillChoices?: SkillChoice[]; matchedElements?: Element[];
   attributeRngState?: number;

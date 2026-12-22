@@ -1,12 +1,21 @@
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { createHash, randomInt } from 'node:crypto';
-import { applyWorldCommand, createVoxelWorld, defaultWorldSettings, initialWorldCatalog, initialWorldCondition, seedContent, worldView, type WorldActor } from '@game/core';
+import { applyWorldCommand, createVoxelWorld, defaultWorldSettings, initialWorldCatalog, initialWorldCondition, seedContent, worldView,
+  type ExpeditionDestination, type WorldActor } from '@game/core';
 import { UnitOfWork, type TransactionContext } from '../../../shared/application/unit-of-work';
 import { canonicalJson } from '../../../shared/application/canonical-json';
 import { executeWorldSchema, startWorldSchema, worldIdSchema, worldIdentitySchema, type WorldCommandResult, type WorldIdentity } from '../../../shared/application/world-contracts';
 import { WorldRepository, type WorldRecord } from '../ports/world.repository';
 
 const signature = (value: unknown) => createHash('sha256').update(canonicalJson(value)).digest('hex');
+function expeditionContent(destination?: ExpeditionDestination) {
+  if (destination?.profile !== 'foothills') return { catalog: initialWorldCatalog, settings: defaultWorldSettings };
+  const catalog = structuredClone(initialWorldCatalog);
+  const biome = catalog.biomes[0];
+  biome.name = 'Медное предгорье';
+  for (const vein of biome.veins) if (vein.blockId === 'copper-vein') vein.chanceBps = 2800;
+  return { catalog, settings: { ...defaultWorldSettings, treeChanceBps: 250 } };
+}
 
 @Injectable()
 export class WorldService {
@@ -44,7 +53,7 @@ export class WorldService {
       if (progress.some(entry => entry.playerId !== request.members.find(member => member.characterId === entry.characterId)!.playerId))
         throw new ForbiddenException('Владелец прогресса не совпадает');
       const state = createVoxelWorld({ id: request.worldId, partyId: request.actor.partyId, seed: randomInt(0x100000000), dayStartedAt: Date.now(),
-        catalog: initialWorldCatalog, settings: defaultWorldSettings, items: seedContent.items, gatherers: progress });
+        ...expeditionContent(request.destination), destination: request.destination, items: seedContent.items, gatherers: progress });
       if (!await this.repository.create({ state, members: request.members, ownerPlayerId: request.actor.playerId, ownerCharacterId: request.actor.characterId, partyRevision: 0, ownerFence: 0 }, context))
         throw new ConflictException('Этот ID мира уже занят');
       const result: WorldCommandResult = { worldId: state.id, operationId: request.operationId, revision: 0,

@@ -16,6 +16,7 @@ import type { VoxelWorld, WorldActor, WorldCatalog, WorldGatherer, WorldOutcome,
 
 export function createVoxelWorld(input: {
   id: string; partyId: string; seed: number; dayStartedAt?: number; catalog: WorldCatalog; settings: WorldSettings; items: ItemDefinition[];
+  destination?: VoxelWorld['destination'];
   /** Load the participants' persistent gathering XP before creating the expedition. */
   gatherers?: Omit<WorldGatherer, 'cargo'>[];
 }): VoxelWorld {
@@ -29,6 +30,7 @@ export function createVoxelWorld(input: {
   return {
     id: input.id, partyId: input.partyId, seed: input.seed, generatorRevision: 1,
     ...(input.dayStartedAt !== undefined ? { dayStartedAt: input.dayStartedAt } : {}),
+    ...(input.destination ? { destination: { ...input.destination } } : {}),
     rngState: worldSeed(input.seed, `loot:${input.id}`), revision: 0, status: 'active', settings, catalog,
     map: generateWorldMap(input.seed, catalog, settings), regions: [],
     location: { cellId: `${Math.floor(settings.mapWidth / 2)}:${Math.floor(settings.mapDepth / 2)}`, position: null },

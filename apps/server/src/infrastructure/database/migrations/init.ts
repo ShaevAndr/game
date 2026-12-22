@@ -2,6 +2,9 @@ import { randomInt, randomUUID } from 'node:crypto';
 import { Migration, sql } from 'kysely';
 import { seedContent, consumableEffects, demoAccounts, addEquipmentSamples, equipmentSampleDefinitions, equipmentSampleSignature, backpackStacks, type InventoryState } from '@game/core';
 import characters from '../seeds/demo-characters.json';
+import atlas from '../seeds/world-maps.json';
+import { worldMapCatalogSchema } from '@game/core';
+import { saveWorldMapCatalog } from '../seeds/world-maps';
 
 /** Pre-release v1 baseline. Schema changes belong here until a new release is explicitly started. */
 export const initialMigration: Migration = {
@@ -139,7 +142,23 @@ export const initialMigration: Migration = {
       .addColumn('character_id', 'uuid', c => c.notNull().references('home_bases.character_id'))
       .addColumn('operation_id', 'uuid', c => c.notNull()).addColumn('signature', 'text', c => c.notNull())
       .addPrimaryKeyConstraint('home_base_operation_character', ['character_id', 'operation_id']).execute();
+    await db.schema.createTable('world_maps').addColumn('id', 'varchar(64)', c => c.primaryKey())
+      .addColumn('name', 'varchar(80)', c => c.notNull()).addColumn('description', 'varchar(500)', c => c.notNull())
+      .addColumn('image', 'varchar(255)', c => c.notNull()).addColumn('image_width', 'integer', c => c.notNull())
+      .addColumn('image_height', 'integer', c => c.notNull())
+      .addCheckConstraint('world_map_image_dimensions', sql`image_width between 1 and 8192 and image_height between 1 and 8192`).execute();
+    await db.schema.createTable('world_map_locations').addColumn('id', 'varchar(64)', c => c.primaryKey())
+      .addColumn('map_id', 'varchar(64)', c => c.notNull().references('world_maps.id'))
+      .addColumn('name', 'varchar(80)', c => c.notNull()).addColumn('description', 'varchar(500)', c => c.notNull())
+      .addColumn('image', 'varchar(255)', c => c.notNull()).addColumn('x', 'integer', c => c.notNull())
+      .addColumn('y', 'integer', c => c.notNull()).addColumn('minimum_level', 'integer', c => c.notNull())
+      .addColumn('display_order', 'integer', c => c.notNull()).addColumn('target', 'jsonb', c => c.notNull())
+      .addCheckConstraint('world_map_location_coordinates', sql`x between 0 and 10000 and y between 0 and 10000`)
+      .addCheckConstraint('world_map_location_level', sql`minimum_level between 1 and 1000`).execute();
+    await db.schema.createIndex('world_map_location_parent').on('world_map_locations').columns(['map_id', 'display_order']).execute();
+    await saveWorldMapCatalog(db, worldMapCatalogSchema.parse(atlas));
     await db.schema.createTable('world_journal_worlds').addColumn('world_id', 'uuid', c => c.primaryKey())
+      .addColumn('location_id', 'varchar(64)')
       .addColumn('party_id', 'uuid', c => c.notNull()).addColumn('state', 'varchar(16)', c => c.notNull())
       .addColumn('sequence', 'bigint', c => c.notNull()).addCheckConstraint('world_journal_state', sql`state in ('active', 'closing', 'closed')`)
       .addCheckConstraint('world_journal_sequence', sql`sequence between 0 and 9007199254740991`).execute();

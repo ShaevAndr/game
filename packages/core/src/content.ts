@@ -89,6 +89,7 @@ export const seedContent: Content = {
     { id: 'sentinel', name: 'Каменный страж', stats: { maxHp: 75, attack: 5, defense: 2, maxEnergy: 200 }, skillIds: ['strike', 'pebble', 'quake'] },
     { id: 'wisp', name: 'Огненный дух', stats: { maxHp: 65, attack: 7, defense: 1, maxEnergy: 200 }, skillIds: ['strike', 'ember', 'fireball'] },
     { id: 'warden', name: 'Хранитель глубин', stats: { maxHp: 150, attack: 9, defense: 4, maxEnergy: 200 }, skillIds: ['strike', 'cleave', 'fireball'] },
+    { id: 'granite-titan', name: 'Гранитный титан', level: 4, stats: { maxHp: 465, attack: 14, defense: 5, maxEnergy: 200 }, skillIds: ['strike', 'pebble', 'quake', 'cleave'] },
   ],
 };
 

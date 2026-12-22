@@ -13,10 +13,11 @@ export interface WorldExpeditionView extends WorldView {
   encounters?: { id: string; cellId: string; kind: import('./monsters').Species; participantIds: string[]; pendingTrophyCharacterIds: string[]; active: boolean }[];
   partyRevision: number; ownerFence: number; leaderPlayerId: string; members: WorldMember[];
 }
-export interface CurrentWorldExpedition { worldId: string | null; state: 'active' | 'closing' | null }
+export interface CurrentWorldExpedition { worldId: string | null; state: 'active' | 'closing' | null; locationId?: string }
 
 export interface WorldView {
   id: string; revision: number; dayStartedAt?: number; status: VoxelWorld['status']; map: (WorldCell & { treasureOpened?: true })[];
+  destination?: VoxelWorld['destination'];
   biomes: { id: string; name: string }[];
   location: Omit<NonNullable<VoxelWorld['location']>, 'monsterClock' | 'conditions'> | null; condition?: WorldCondition; cargo: GatheringLoot[]; xp: number; cargoCapacity: number;
   region: null | {
@@ -72,6 +73,7 @@ export function worldView(state: VoxelWorld, actor: WorldActor): WorldView {
   }
   return {
     id: state.id, revision: state.revision, dayStartedAt: state.dayStartedAt, status: state.status,
+    ...(state.destination ? { destination: { ...state.destination } } : {}),
     map: state.map.map(cell => ({ ...cell, ...(openedSites.has(cell.id) ? { treasureOpened: true } : {}) })),
     biomes: state.catalog.biomes.map(({ id, name }) => ({ id, name })),
     location, ...(snapshot ? { condition: structuredClone(state.location!.conditions?.[actor.characterId] ?? initialWorldCondition()) } : {}),

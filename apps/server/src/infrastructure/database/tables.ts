@@ -2,6 +2,7 @@ import { ArenaChallenge, Battle, Character, ChatMessage, SocialPair, SocialRelat
 import { ColumnType } from 'kysely';
 import type { GatheringReceipt, GatheringState } from '@game/core';
 import type { HomeBaseState } from '@game/core';
+import type { WorldMapTarget } from '@game/core';
 import type { Party, PartyCommandResult, PartyInvitation } from '@game/core';
 import type { WorldDelivery, WorldDeliveryResult } from '@game/core';
 import type { CargoOffer, CargoImportProof, CargoImportResult } from '@game/core';
@@ -14,7 +15,10 @@ export interface Tables {
     delivered_at: ColumnType<Date | null, Date | null | undefined, Date>; failed: ColumnType<boolean, boolean | undefined, boolean>;
     retry_at: ColumnType<Date, Date | undefined, Date>; last_error: ColumnType<string | null, string | null | undefined, string | null> };
   inventory_world_reservations: { instance_id: string; owner_id: string; operation_id: string; world_id: string };
-  world_journal_worlds: { world_id: string; party_id: string; state: 'active' | 'closing' | 'closed'; sequence: ColumnType<string | number, number, number> };
+  world_journal_worlds: { world_id: string; party_id: string; location_id: string | null; state: 'active' | 'closing' | 'closed'; sequence: ColumnType<string | number, number, number> };
+  world_maps: { id: string; name: string; description: string; image: string; image_width: number; image_height: number };
+  world_map_locations: { id: string; map_id: string; name: string; description: string; image: string; x: number; y: number;
+    minimum_level: number; display_order: number; target: ColumnType<WorldMapTarget, string, string> };
   world_journal_entries: { id: string; world_id: string; sequence: ColumnType<string | number, number, never>; player_id: string | null; operation_id: string | null;
     signature: string; data: ColumnType<WorldDelivery, string, never>; result: ColumnType<WorldDeliveryResult | null, string | null, string>;
     last_error: ColumnType<string | null, string | null | undefined, string | null> };

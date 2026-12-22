@@ -3,6 +3,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Inject, Inj
 import { randomInt, randomUUID } from 'node:crypto';
 import { worldSpecies, ArenaChallenge, Battle, BattleFrame, DEFAULT_TURN_SECONDS, applyAction, battleBelt, characterFighter, commandSchema, createBattleSchema, expireMatchedTurn, joinBattle, joinBattleSchema, newBattle, pendingWorldTrophies, runNpcTurns, startBattle } from '@game/core';
 import { z } from 'zod';
+import type { Content, MapBattleEncounter } from '@game/core';
 import { TransactionContext, UnitOfWork } from '../../../shared/application/unit-of-work';
 import { CharactersService } from '../../characters/application/characters.service';
 import { ContentService } from '../../content/application/content.service';
@@ -18,6 +19,17 @@ import { IdentityService } from '../../identity/application/identity.service';
 function domainAction<T>(action: () => T): T {
   try { return action(); }
   catch (error) { throw new BadRequestException(error instanceof Error ? error.message : 'Недопустимое действие'); }
+}
+
+interface MapBattleStart {
+  id: string;
+  heroId: string;
+  participants: string[];
+  name: string;
+  minimumLevel: number;
+  canStart: boolean;
+  encounter: MapBattleEncounter;
+  waves: string[];
 }
 
 @Injectable()
@@ -76,6 +88,41 @@ export class BattlesService {
     }
     battle.log = [];
     await this.prepareStart(battle, context);
+    await this.persistStartedEncounter(battle, content, context);
+    return battle.id;
+  }
+
+  async enterMapBattle(input: MapBattleStart, context: TransactionContext) {
+    await this.repository.lockMatchmaking(context);
+    const sameLocation = (battle: Battle, heroId: string) => battle.mapEncounter?.mapId === input.encounter.mapId
+      && battle.mapEncounter.locationId === input.encounter.locationId && battle.fighters.some(fighter => fighter.characterId === heroId);
+    const receipt = await this.repository.lock(input.id, context);
+    if (receipt) {
+      if (!sameLocation(receipt.battle, input.heroId)) throw new ConflictException('ID операции занят другим боем');
+      return input.id;
+    }
+    const arena = await this.repository.arenaState(input.heroId, context);
+    if (arena.activeBattleId) {
+      const active = await this.repository.lock(arena.activeBattleId, context);
+      if (active && sameLocation(active.battle, input.heroId)) return active.battle.id;
+      throw new ConflictException('Герой уже участвует в другом бою');
+    }
+    if (!input.canStart) throw new ForbiddenException('Бой отряда начинает лидер');
+    const content = await this.content.get(true);
+    const hero = await this.characters.get(input.heroId, content, context);
+    const battle = newBattle(input.id, input.name, 'dungeon', 'on-match', hero, content, {}, this.battlefield);
+    battle.mapEncounter = input.encounter;
+    battle.log = [];
+    for (const id of input.participants) {
+      if (id !== hero.id) battle.fighters.push(characterFighter(await this.characters.get(id, content, context), 0, content));
+    }
+    await this.prepareStart(battle, context, input);
+    await this.persistStartedEncounter(battle, content, context);
+    context.afterCommit?.(() => this.events.publish(battle));
+    return battle.id;
+  }
+
+  private async persistStartedEncounter(battle: Battle, content: Content, context: TransactionContext) {
     runNpcTurns(battle, this.battlefield);
     if (battle.status === 'active') battle.turnDeadlineAt = this.runtime.now() + DEFAULT_TURN_SECONDS * 1000;
     await this.repository.create(battle, context);
@@ -84,7 +131,6 @@ export class BattlesService {
       await this.repository.save(battle, context);
       await this.history.stage(battle, context);
     }
-    return battle.id;
   }
 
   async claimTrophy(id: string, characterId: string) {
@@ -209,15 +255,24 @@ export class BattlesService {
     }, undefined, true);
   }
 
-  private async prepareStart(state: Battle, context: TransactionContext) {
+  private async prepareStart(state: Battle, context: TransactionContext, mapBattle?: MapBattleStart) {
     state.combatVersion = 1; state.rule = 'on-match'; state.skillChoices = []; state.matchedElements = [];
     state.content = await this.content.get(true);
+    if (mapBattle) {
+      const { waves, encounter } = mapBattle;
+      if (waves.some(id => !state.content.enemies.some(enemy => enemy.id === id))) throw new BadRequestException('Противник локации не настроен');
+      const bossMultiplier = encounter.kind === 'world-boss' ? 1 + (state.fighters.length - 1) * .35 : 1;
+      state.content = { ...state.content, balance: { ...state.content.balance, dungeonWaves: [...waves] },
+        enemies: state.content.enemies.map(enemy => enemy.id === encounter.key && bossMultiplier > 1
+          ? { ...enemy, stats: { ...enemy.stats, maxHp: Math.round(enemy.stats.maxHp * bossMultiplier) } } : enemy) };
+    }
     if (state.content.modifierRulesVersion === 1) state.attributeRngState = randomInt(0, 4294967296);
     state.effectsVersion = state.content.effectsVersion;
     if (state.effectsVersion === 1) state.effectSequence = 0;
     state.totalWaves = state.kind === 'dungeon' ? state.content.balance.dungeonWaves.length : 1;
     for (const fighter of [...state.fighters].filter(f => !f.npc).sort((a, b) => a.id.localeCompare(b.id))) {
       const character = await this.characters.get(fighter.id, state.content, context, true);
+      if (mapBattle && character.level < mapBattle.minimumLevel) throw new ForbiddenException(`${character.name}: нужен уровень ${mapBattle.minimumLevel}`);
       if (await this.repository.hasActiveCharacter(character.id, context)) throw new ConflictException(`${character.name} уже участвует в активном бою`);
       const items = await this.inventory.state(character.id, state.content, context);
       const primary = items.inventories.find(inventory => inventory.primary);

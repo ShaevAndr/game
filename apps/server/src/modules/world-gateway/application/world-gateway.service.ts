@@ -1,5 +1,5 @@
 import { BattlesService } from '../../battles/application/battles.service';
-import { type WorldExpeditionView } from '@game/core';
+import type { ExpeditionDestination, WorldExpeditionView } from '@game/core';
 import { StateChanges } from '../../../shared/application/state-changes';
 import { ConflictException, ForbiddenException, HttpException, Inject, Injectable, Logger, Optional, NotFoundException, ServiceUnavailableException, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
@@ -44,24 +44,39 @@ export class WorldGatewayService implements OnModuleInit, OnModuleDestroy {
     return this.transactions.run(async context => {
       const party = await this.parties.worldParty(session, context);
       const registration = party ? await this.journal.active(party.id, context) : null;
-      return { worldId: registration?.id ?? null, state: registration?.state ?? null };
+      return { worldId: registration?.id ?? null, state: registration?.state ?? null,
+        ...(registration?.locationId ? { locationId: registration.locationId } : {}) };
     });
   }
   async start(session: AccountSession, raw: unknown) {
-    this.enabled(); const request = publicWorldStartSchema.parse(raw), playerId = session.account.id;
-    const signature = hash({ kind: 'start', playerId, ...request });
-    const entry = await this.transactions.run(async context => {
+    const admission = await this.admitStart(session, publicWorldStartSchema.parse(raw));
+    if ('worldId' in admission) throw new ConflictException('У группы уже есть экспедиция');
+    return this.resolve(admission);
+  }
+  async enterDestination(session: AccountSession, operationId: string, destination: ExpeditionDestination) {
+    const admission = await this.admitStart(session, { worldId: operationId, operationId }, destination);
+    if ('worldId' in admission) return admission.worldId;
+    await this.resolve(admission);
+    return admission.delivery.worldId;
+  }
+  private async admitStart(session: AccountSession, request: { worldId: string; operationId: string }, destination?: ExpeditionDestination): Promise<WorldJournalEntry | { worldId: string }> {
+    this.enabled(); const playerId = session.account.id;
+    const signature = hash({ kind: 'start', playerId, ...request, ...(destination ? { destination } : {}) });
+    return this.transactions.run(async context => {
       let existing = this.matching(await this.journal.operation(request.worldId, playerId, request.operationId, context), signature);
       if (existing) return existing;
       const party = await this.parties.worldAccess(session, context, true);
       existing = this.matching(await this.journal.operation(request.worldId, playerId, request.operationId, context), signature);
       if (existing) return existing;
+      const active = await this.journal.active(party.id, context);
+      if (active && destination && active.locationId === destination.id && active.state === 'active') return { worldId: active.id };
       if (party.leaderPlayerId !== playerId) throw new ForbiddenException('Создать экспедицию может только лидер');
-      if (await this.journal.active(party.id, context) || !await this.journal.create(request.worldId, party.id, context)) throw new ConflictException('У группы уже есть экспедиция или этот ID занят');
-      return this.journal.append(request.worldId, { kind: 'start', operationId: request.operationId, actor: identity(party, session), party: worldPartySnapshot(party) },
+      if (active) throw new ConflictException('Сначала завершите текущую экспедицию');
+      if (!await this.journal.create(request.worldId, party.id, context, destination?.id)) throw new ConflictException('Этот ID экспедиции занят');
+      return this.journal.append(request.worldId, { kind: 'start', operationId: request.operationId, actor: identity(party, session),
+        party: worldPartySnapshot(party), ...(destination ? { destination } : {}) },
         playerId, request.operationId, signature, context);
     });
-    return this.resolve(entry);
   }
   async execute(session: AccountSession, worldId: string, raw: unknown) {
     this.enabled(); worldId = worldIdSchema.parse(worldId);

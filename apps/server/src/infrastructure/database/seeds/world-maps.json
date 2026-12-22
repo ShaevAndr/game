@@ -1,0 +1,59 @@
+{
+  "maps": [
+    {
+      "id": "borderlands",
+      "name": "Пограничье",
+      "description": "Выберите, куда отправится ваш герой или отряд.",
+      "image": "/assets/world-map/borderlands.webp",
+      "imageWidth": 1536,
+      "imageHeight": 1024
+    }
+  ],
+  "locations": [
+    {
+      "id": "whispering-forest",
+      "mapId": "borderlands",
+      "name": "Шепчущий лес",
+      "description": "Воксельная экспедиция за древесиной и припасами. На региональной карте есть руины, пещеры и тайники.",
+      "image": "/assets/world-map/forest.webp",
+      "x": 2750, "y": 4420, "order": 10,
+      "target": { "kind": "expedition", "key": "forest" }
+    },
+    {
+      "id": "copper-foothills",
+      "mapId": "borderlands",
+      "name": "Медное предгорье",
+      "description": "Воксельная экспедиция на каменистые склоны с редкими деревьями и богатыми медными жилами.",
+      "image": "/assets/world-map/foothills.webp",
+      "x": 5860, "y": 4700, "order": 20,
+      "target": { "kind": "expedition", "key": "foothills" }
+    },
+    {
+      "id": "buried-vault",
+      "mapId": "borderlands",
+      "name": "Затопленный склеп",
+      "description": "Подземелье на три волны. В глубине отряд встретит хранителя.",
+      "image": "/assets/world-map/vault.webp",
+      "x": 5430, "y": 7420, "order": 30,
+      "target": { "kind": "dungeon", "key": "buried-vault", "waves": ["sentinel", "wisp", "warden"] }
+    },
+    {
+      "id": "titan-pass",
+      "mapId": "borderlands",
+      "name": "Гранитный титан",
+      "description": "Бой с мировым боссом в горном перевале. Можно выйти одному или всей текущей группой.",
+      "image": "/assets/world-map/titan.webp",
+      "x": 7420, "y": 2650, "order": 40,
+      "target": { "kind": "world-boss", "key": "granite-titan" }
+    },
+    {
+      "id": "home-camp",
+      "mapId": "borderlands",
+      "name": "Тихая пристань",
+      "description": "Возвращение на личную 3D-базу для строительства, хранения и посадок.",
+      "image": "/assets/world-map/base.webp",
+      "x": 2280, "y": 7360, "order": 50,
+      "target": { "kind": "base", "key": "personal" }
+    }
+  ]
+}
