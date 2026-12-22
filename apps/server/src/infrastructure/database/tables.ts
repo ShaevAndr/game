@@ -1,6 +1,7 @@
 import { ArenaChallenge, Battle, Character, ChatMessage, SocialPair, SocialRelationship, ItemQuality, SkillEffect, CraftingResult, InventoryResult } from '@game/core';
 import { ColumnType } from 'kysely';
 import type { GatheringReceipt, GatheringState } from '@game/core';
+import type { HomeBaseState } from '@game/core';
 import type { Party, PartyCommandResult, PartyInvitation } from '@game/core';
 import type { WorldDelivery, WorldDeliveryResult } from '@game/core';
 import type { CargoOffer, CargoImportProof, CargoImportResult } from '@game/core';
@@ -23,6 +24,8 @@ export interface Tables {
   party_operations: { player_id: string; operation_id: string; signature: string; result: ColumnType<PartyCommandResult | null, string | null, string> };
   gathering_states: { character_id: string; data: ColumnType<GatheringState, string, string> };
   gathering_operations: { character_id: string; operation_id: string; signature: string; result: ColumnType<GatheringReceipt | null, string | null, string> };
+  home_bases: { character_id: string; data: ColumnType<HomeBaseState, string, string> };
+  home_base_operations: { character_id: string; operation_id: string; signature: string };
   social_players: { player_id: string; revision: number; visibility_revision: number };
   social_pairs: { low_id: string; high_id: string; data: ColumnType<SocialPair, string, string> };
   social_operations: { player_id: string; operation_id: string; signature: string; result: ColumnType<SocialRelationship | null, string | null, string> };

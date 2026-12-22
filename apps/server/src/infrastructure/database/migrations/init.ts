@@ -132,6 +132,13 @@ export const initialMigration: Migration = {
       .addColumn('character_id', 'uuid', c => c.notNull().references('characters.id'))
       .addColumn('operation_id', 'uuid', c => c.notNull()).addColumn('signature', 'text', c => c.notNull())
       .addColumn('result', 'jsonb').addPrimaryKeyConstraint('gathering_operation_character', ['character_id', 'operation_id']).execute();
+    await db.schema.createTable('home_bases')
+      .addColumn('character_id', 'uuid', c => c.primaryKey().references('characters.id'))
+      .addColumn('data', 'jsonb', c => c.notNull()).execute();
+    await db.schema.createTable('home_base_operations')
+      .addColumn('character_id', 'uuid', c => c.notNull().references('home_bases.character_id'))
+      .addColumn('operation_id', 'uuid', c => c.notNull()).addColumn('signature', 'text', c => c.notNull())
+      .addPrimaryKeyConstraint('home_base_operation_character', ['character_id', 'operation_id']).execute();
     await db.schema.createTable('world_journal_worlds').addColumn('world_id', 'uuid', c => c.primaryKey())
       .addColumn('party_id', 'uuid', c => c.notNull()).addColumn('state', 'varchar(16)', c => c.notNull())
       .addColumn('sequence', 'bigint', c => c.notNull()).addCheckConstraint('world_journal_state', sql`state in ('active', 'closing', 'closed')`)

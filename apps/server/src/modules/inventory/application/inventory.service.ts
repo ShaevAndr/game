@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Inject, Injectable, NotFoundExc
 import { randomInt, randomUUID } from 'node:crypto';
 import { addEquipmentSamples, equipmentSampleDefinitions, equipmentSampleSignature } from '@game/core';
 import { canonicalJson, findWorldRecipe, receiveInventoryItems, resolveWorldTool, validateWorldRecipePermit, type WorldRecipePermit } from '@game/core';
+import { consumeIngredients, type RecipeIngredient } from '@game/core';
 import { Content, InventoryCommand, InventoryState, ItemInstance, ItemStack, applyInventoryCommand, availableItemActions, backpackStacks, equipmentBonuses, equipmentAttributeSources, equipmentRequirementBlockers, projectCharacterAttributes, isBattleConsumable } from '@game/core';
 import { z } from 'zod';
 import { TransactionContext, UnitOfWork } from '../../../shared/application/unit-of-work';
@@ -133,6 +134,21 @@ export class InventoryService {
     const character = await this.characters.get(ownerId, content, context, true);
     await this.repository.ensurePrimary(ownerId, character.inventory, this.limits(content), context, content.items);
     return this.repository.load(ownerId, context);
+  }
+
+  /** Applies a cost to a detached state already loaded under the inventory lock. */
+  async spendMaterials(state: InventoryState, ingredients: readonly RecipeIngredient[], content: Content, context: TransactionContext) {
+    const reserved = new Set((await this.reservations.forOwner(state.ownerId, context)).map(entry => entry.instanceId));
+    try { consumeIngredients(state, ingredients, content.items, { itemIds: [], deletedItemIds: [] }, reserved); }
+    catch (error) { throw new BadRequestException((error as Error).message); }
+  }
+
+  createContainer(state: InventoryState, name: string, capacity: number, content: Content) {
+    try {
+      const { states, result } = applyInventoryCommand([state], { type: 'create-inventory', ownerId: state.ownerId, name, capacity },
+        content.items, content.itemGroups, randomUUID);
+      return { state: states[0], inventoryId: result.inventoryId! };
+    } catch (error) { throw new BadRequestException((error as Error).message); }
   }
 
   /** Persists states and refreshes the owner character projections in the caller's transaction. */

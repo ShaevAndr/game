@@ -2,6 +2,12 @@
 
 [План развития игры](docs/roadmap.md) — от встреч в 3D-мире до постоянной базы и мировых боссов.
 
+**База** (`/#base`) — личный 3D-участок героя между экспедициями.
+Каменные и деревянные кубики можно складывать в стены, полы и крыши.
+Сундук ставится целиком, открывается клавишей **E** и хранит до 24 стэков.
+Лекарственная трава растёт пять минут, в том числе когда игрок вышел с базы.
+Управление и стоимость построек описаны в [правилах базы](docs/home-base.md).
+
 **День и ночь.** Часы экспедиции общие для группы. Игровые сутки занимают
 12 минут, а новая экспедиция начинается утром. Ночью помогают костёр и
 факел, который можно поставить из дубовой древесины и смолы через меню
@@ -631,6 +637,8 @@ REST-снимок группы и при свёрнутом чате; без WS 
 | GET | `/api/v1/world/expeditions/:id/manifests?characterId=...` | Запечатанный груз своего героя, включая прежнего после выхода |
 | GET | `/api/v1/world/cargo?characterId=...` | Доставленные документы своего героя и статус получения, без обращения к миру |
 | POST | `/api/v1/world/cargo/:id/claim` | Получить доступный груз: `{operationId, characterId}`; 409 `CARGO_UNAVAILABLE` при нехватке места |
+| GET | `/api/v1/characters/:id/home-base` | Постройки, посадки и ревизия базы своего героя |
+| POST | `/api/v1/characters/:id/home-base/actions` | Поставить или разобрать блок, поставить сундук, посадить или собрать траву |
 | POST | `/api/v1/parties/actions` | `{operationId, expectedPartyId, expectedRevision, action}`: приглашение, ответ и [управление группой](docs/parties.md#rest-повторы-и-конкурентность) |
 | POST | `/api/v1/social/actions` | `{operationId, targetPlayerId, expectedRevision, action}`; [действия](docs/social.md) |
 | GET | `/api/v1/chat/feed` | Лента `view=all|world|party|direct`, `limit=1..100`, `before` или `after`; курсоры учитывают допуск группы |
@@ -703,6 +711,8 @@ pnpm check
 pnpm --filter @game/server test:migrations
 # При запущенных PostgreSQL, MongoDB и Redis: HTTP, WS, кэш, очередь, архив и shutdown.
 pnpm --filter @game/server test:infrastructure
+# Личная база: строительство, хранение, посадки и восстановление после перезапуска.
+pnpm --filter @game/server test:base
 # Далее нужен также RabbitMQ (pnpm infra).
 # Мир: отдельная PostgreSQL БД, ограниченная роль и перезапуски процесса.
 pnpm --filter @game/world test:infrastructure
@@ -715,6 +725,8 @@ pnpm --filter @game/messaging test:infrastructure
 # Браузерный прототип: установить Chromium один раз, затем проверить UI/WebGL.
 pnpm --filter @game/web exec playwright install --with-deps chromium
 pnpm --filter @game/web test:browser
+# Chromium и WebGL: движение по базе, строительство и содержимое сундука.
+pnpm --filter @game/web test:base-browser
 ```
 
 Проверка мира использует `TEST_POSTGRES_URL`, отдельную временную БД и

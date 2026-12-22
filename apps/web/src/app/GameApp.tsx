@@ -24,6 +24,7 @@ interface Props {
 
 export function GameApp({ session, sessionBusy, sessionError, party, onCharacters, onAccount }: Props) {
   const { screen, roomId, openRoom, openScreen } = useNavigation();
+  const sceneOpen = screen === 'world' || screen === 'base';
   const [error, setError] = useState('');
   const [inventoryOpen, setInventoryOpen] = useState(false);
   const [partyOpen, setPartyOpen] = useState(false);
@@ -32,9 +33,9 @@ export function GameApp({ session, sessionBusy, sessionError, party, onCharacter
   const onRoom = useCallback((id: string) => { setError(''); openRoom(id); }, [openRoom]);
   const onNavigate = useCallback((next: GameScreen) => {
     setError('');
-    if (next === 'inventory' && screen === 'world') setInventoryOpen(true);
+    if (next === 'inventory' && sceneOpen) setInventoryOpen(true);
     else openScreen(next);
-  }, [screen, openScreen]);
+  }, [sceneOpen, openScreen]);
   const arenaActions = useArenaActions({ characterId: game.characterId, run: perform, refreshArena: game.refreshArena, onRoom });
   const enteredBattleId = useRef<string | null>(null);
   useEffect(() => {
@@ -43,7 +44,7 @@ export function GameApp({ session, sessionBusy, sessionError, party, onCharacter
     enteredBattleId.current = activeId;
     if (activeId !== roomId) onRoom(activeId);
   }, [game.arena?.activeBattleId, roomId, onRoom]);
-  useEffect(() => { if (screen !== 'world') setInventoryOpen(false); }, [screen]);
+  useEffect(() => { setInventoryOpen(false); }, [screen]);
 
   return <div className={`app${roomId && screen === 'arena' ? ' is-battle' : ''}`}>
     <GameHeader screen={screen} accountName={session.account.name} characterName={game.character?.name}
@@ -58,7 +59,7 @@ export function GameApp({ session, sessionBusy, sessionError, party, onCharacter
           arenaActions={arenaActions} busy={busy} run={perform} inventoryOpen={inventoryOpen}
           onError={setError} onRoom={onRoom} onNavigate={onNavigate}/>
       </div>
-      {inventoryOpen && screen === 'world' && <Modal title="Инвентарь" wide onClose={() => setInventoryOpen(false)}>
+      {inventoryOpen && sceneOpen && <Modal title="Инвентарь" wide onClose={() => setInventoryOpen(false)}>
         <ErrorNotice message={error}/>
         <InventoryPage ownerId={game.characterId} characters={game.characters} busy={busy}
           onError={setError} run={perform} onChanged={game.refreshCharacters}/>

@@ -58,14 +58,14 @@ export function matchingCraftRecipes<T extends CraftingRecipe>(selection: Recipe
   return recipes.filter(recipe => recipe.kind === 'craft' && sameIngredients(recipe.inputs, selection));
 }
 
-/** Consumes ingredient quantities from the primary backpack; throws before touching anything on shortage. */
-function consumeIngredients(draft: InventoryState, inputs: RecipeIngredient[], definitions: Item[], result: InventoryResult) {
+/** Consumes ingredients from a detached inventory draft. */
+export function consumeIngredients(draft: InventoryState, inputs: readonly RecipeIngredient[], definitions: Item[], result: InventoryResult, reserved?: ReadonlySet<string>) {
   const primary = draft.inventories.find(inventory => inventory.primary);
   if (!primary) throw new Error('Рюкзак не найден');
   const name = (itemId: string) => definitions.find(item => item.id === itemId)?.name ?? itemId;
   for (const input of inputs) {
     let remaining = input.quantity;
-    const sources = draft.items.filter(item => item.inventoryId === primary.id && !item.equippedSlot && item.itemId === input.itemId)
+    const sources = draft.items.filter(item => item.inventoryId === primary.id && !item.equippedSlot && item.itemId === input.itemId && !reserved?.has(item.id))
       .sort((left, right) => left.id.localeCompare(right.id));
     const available = sources.reduce((total, item) => total + item.quantity, 0);
     if (available < remaining) throw new Error(`Недостаточно материала «${name(input.itemId)}»`);

@@ -14,6 +14,7 @@ import type { useGameData } from './model/useGameData';
 import type { GameScreen } from './useNavigation';
 
 const WorldPage = lazy(() => import('../features/world/WorldPage').then(module => ({ default: module.WorldPage })));
+const HomeBasePage = lazy(() => import('../features/home-base/HomeBasePage').then(module => ({ default: module.HomeBasePage })));
 
 interface Props {
   screen: GameScreen;
@@ -53,6 +54,11 @@ export function GamePage({ screen, roomId, session, game, party, arenaActions, b
           inventoryOpen={inventoryOpen} content={content} onChanged={refreshCharacters}
           onInventory={() => onNavigate('inventory')} onCrafting={() => onNavigate('crafting')}
           onGathering={() => onNavigate('gathering')}/>
+      </Suspense>;
+    case 'base':
+      return <Suspense fallback={<section className="panel" role="status">Загрузка базы…</section>}>
+        <HomeBasePage key={characterId} characterId={characterId} content={content} inventoryOpen={inventoryOpen}
+          onChanged={refreshCharacters} onInventory={() => onNavigate('inventory')} onWorld={() => onNavigate('world')}/>
       </Suspense>;
     case 'arena':
       return roomId ? <BattlePage onWorld={() => onNavigate('world')} key={roomId}

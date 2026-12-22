@@ -18,9 +18,10 @@ export interface WorldView {
   biomes: { id: string; name: string }[];
   location: Omit<NonNullable<VoxelWorld['location']>, 'monsterClock' | 'conditions'> | null; condition?: WorldCondition; cargo: GatheringLoot[]; xp: number; cargoCapacity: number;
   region: null | {
-    cellId: string; revision: number; size: VoxelPosition; blockSizeMeters: number;
+    cellId: string; revision: number; size: VoxelPosition; blockSizeMeters: number; complete?: true;
     blocks: { position: VoxelPosition; blockId: string; hp?: number; maxHp?: number }[];
-    palette: { id: string; name: string; color: string; allowedToolClassIds: string[]; liquid?: true }[];
+    palette: { id: string; name: string; color: string; allowedToolClassIds: string[]; liquid?: true;
+      passable?: true; model?: 'chest' | 'sprout' | 'ripe-herb' }[];
   };
 }
 

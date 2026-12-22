@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 
-export type GameScreen = 'arena' | 'world' | 'gathering' | 'skills' | 'inventory' | 'crafting' | 'attributes';
+const screens = ['world', 'base', 'gathering', 'skills', 'inventory', 'crafting', 'attributes'] as const;
+export type GameScreen = 'arena' | typeof screens[number];
 
 function readRoute() {
   const hash = location.hash.slice(1);
-  const screen = hash === 'world' ? 'world' : hash === 'gathering' ? 'gathering' : hash === 'skills' ? 'skills' : hash === 'inventory' || hash === 'equipment' ? 'inventory' : hash === 'crafting' ? 'crafting' : hash === 'attributes' ? 'attributes' : 'arena';
-  return { screen, roomId: ['skills', 'inventory', 'crafting', 'equipment', 'attributes', 'gathering', 'world'].includes(hash) ? '' : hash } as const;
+  const screen = screens.find(candidate => candidate === hash) ?? (hash === 'equipment' ? 'inventory' : 'arena');
+  return { screen, roomId: screen === 'arena' ? hash : '' } as const;
 }
 
 export function useNavigation() {

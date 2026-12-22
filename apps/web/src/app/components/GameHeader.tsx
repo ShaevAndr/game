@@ -5,6 +5,7 @@ const sections: { screen: GameScreen; label: string }[] = [
   { screen: 'skills', label: 'Навыки' },
   { screen: 'attributes', label: 'Характеристики' },
   { screen: 'world', label: 'Мир' },
+  { screen: 'base', label: 'База' },
   { screen: 'gathering', label: 'Вылазки' },
   { screen: 'crafting', label: 'Крафт' },
   { screen: 'inventory', label: 'Инвентарь' },

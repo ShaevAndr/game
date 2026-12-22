@@ -15,6 +15,7 @@ import { GatheringModule } from './modules/gathering/gathering.module';
 import { PartiesModule } from './modules/parties/parties.module';
 import { WorldGatewayModule } from './modules/world-gateway/world-gateway.module';
 import { WorldCargoModule } from './modules/world-cargo/world-cargo.module';
+import { HomeBaseModule } from './modules/home-base/home-base.module';
 
-@Module({ imports: [StateChangesModule, UpdatesModule, IdentityAccessModule, ContentModule, CharactersModule, CharacterCreationModule, SkillsModule, ItemsModule, InventoryModule, CraftingModule, GatheringModule, PartiesModule, BattlesModule, ChatModule, WorldGatewayModule, WorldCargoModule] })
+@Module({ imports: [StateChangesModule, UpdatesModule, IdentityAccessModule, ContentModule, CharactersModule, CharacterCreationModule, SkillsModule, ItemsModule, InventoryModule, CraftingModule, GatheringModule, HomeBaseModule, PartiesModule, BattlesModule, ChatModule, WorldGatewayModule, WorldCargoModule] })
 export class AppModule {}
