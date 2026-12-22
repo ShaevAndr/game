@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace ElementalTactics
 {
-    internal sealed class BasePrototype : MonoBehaviour
+    internal sealed partial class BasePrototype : MonoBehaviour
     {
         private const string DemoAccount = "ac000000-0000-4000-8000-000000000001";
         private const string DemoHero = "de000000-0000-4000-8000-000000000001";
@@ -31,6 +31,7 @@ namespace ElementalTactics
 
         private string BasePath => "/characters/" + hero.id + "/home-base";
         private string PendingKey => "base-prototype.pending:" + api.Origin + ":" + hero.id;
+        private string HeldKey => "base-prototype.held:" + api.Origin + ":" + hero.id;
         private long ServerTime => snapshot.serverTime + (long)((Time.realtimeSinceStartupAsDouble - receivedAt) * 1000d);
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -180,7 +181,8 @@ namespace ElementalTactics
             }
 
             config = scene.Data;
-            selected = config.builds[0];
+            selected = null;
+            heldItemId = PlayerPrefs.GetString(HeldKey, "");
             inventory = null;
             notice = "Потяните по сцене, чтобы повернуть камеру.";
             pending = ReadPending();
@@ -204,12 +206,18 @@ namespace ElementalTactics
         {
             if (world == null) return;
             var now = ServerTime;
+            world.UpdateDrops(now);
             if (Time.realtimeSinceStartupAsDouble >= nextCropUpdate)
             {
                 nextCropUpdate = Time.realtimeSinceStartupAsDouble + 1d;
                 world.UpdateHerbs(now);
             }
             hud.Status(notice, pending != null, busy);
+            if (Input.GetKeyDown(KeyCode.Escape) && hud.MenuOpen)
+            {
+                CloseInventory();
+                return;
+            }
             if (hud.MenuOpen) return;
 
             var keys = new Vector2((Input.GetKey(KeyCode.D) ? 1f : 0f) - (Input.GetKey(KeyCode.A) ? 1f : 0f),
@@ -218,15 +226,7 @@ namespace ElementalTactics
                 jump || Input.GetKeyDown(KeyCode.Space), Mathf.Min(Time.deltaTime, .05f));
             jump = false;
 
-            var canPlace = world.Aim(true, out _, out _);
-            var canUse = world.Aim(false, out _, out var target);
-            var available = !busy && pending == null;
-            var verb = target?.kind == "chest" ? "Открыть" : target?.kind == "herb" ? "Собрать" : "Разобрать";
-            var label = target == null ? (canPlace ? selected.name : "") : BuildName(target.kind);
-            if (target?.kind == "herb" && target.readyAt > now)
-                label += $" · {Math.Ceiling((target.readyAt - now) / 1000d):0} с";
-            hud.UpdateAim(label, "Поставить", target == null ? "Действие" : verb,
-                available && canPlace, canUse && !busy && (available || target.kind == "chest"));
+            UpdateAim(now);
 
             if (Input.GetKeyDown(KeyCode.E)) Interact();
             if (Input.GetKeyDown(KeyCode.I)) OpenInventory("");
@@ -234,14 +234,38 @@ namespace ElementalTactics
 
         private void Place()
         {
-            if (busy || pending != null || !world.Aim(true, out var cell, out _)) return;
+            if (busy || pending != null || selected == null || !world.Aim(true, out var cell, out _)) return;
             var action = new PlaceAction { type = "place", kind = selected.kind, position = new Cell(cell), player = world.Feet() };
             StartCommand(action.Command(snapshot.revision), false);
         }
 
         private void Interact()
         {
-            if (busy || !world.Aim(false, out var cell, out var target)) return;
+            if (busy) return;
+            if (world.AimDrop(out var drop))
+            {
+                if (pending == null)
+                {
+                    var pickup = new PickupAction { type = "pickup", dropId = drop.id, position = drop.position, player = world.Feet() };
+                    StartCommand(pickup.Command(snapshot.revision), false);
+                }
+                return;
+            }
+            if (world.AimFeature(out var feature))
+            {
+                var held = HeldItem;
+                if (pending == null && CanUseFeature(feature, held))
+                {
+                    var work = new HeldAction
+                    {
+                        type = feature.kind == "water" ? "fill" : "hit", instanceId = held.id,
+                        position = feature.position, player = world.Feet(),
+                    };
+                    StartCommand(work.Command(snapshot.revision), false);
+                }
+                return;
+            }
+            if (!world.Aim(false, out var cell, out var target)) return;
             if (target.kind == "chest")
             {
                 OpenInventory(target.inventoryId);
@@ -253,10 +277,49 @@ namespace ElementalTactics
             StartCommand(action.Command(snapshot.revision), false);
         }
 
-        private void StartCommand(string body, bool transfer)
+        private void UpdateAim(long now)
+        {
+            var available = !busy && pending == null;
+            if (world.AimDrop(out var drop))
+            {
+                var remaining = Math.Max(0, Math.Ceiling((drop.expiresAt - now) / 1000d));
+                hud.UpdateAim($"{ItemName(drop.itemId)} × {drop.quantity} · {remaining:0} с", "", "Подобрать", false, available);
+                return;
+            }
+            if (world.AimFeature(out var feature))
+            {
+                var usable = CanUseFeature(feature, HeldItem);
+                if (feature.kind == "water")
+                {
+                    var water = usable ? feature.name : $"{feature.name} · нужна пустая фляга";
+                    hud.UpdateAim(water, "", "Наполнить", false, available && usable);
+                    return;
+                }
+                var hp = snapshot.features?.FirstOrDefault(entry => entry.id == feature.id)?.hp ?? feature.maxHp;
+                var name = usable ? feature.name : $"{feature.name} · нужен инструмент";
+                hud.UpdateAim($"{name} · {hp}/{feature.maxHp}", "", "Ударить", false, available && usable);
+                return;
+            }
+            var canPlace = selected != null && world.Aim(true, out _, out _);
+            var canUse = world.Aim(false, out _, out var target);
+            var verb = target?.kind == "chest" ? "Открыть" : target?.kind == "herb" ? "Собрать" : "Разобрать";
+            var label = target == null ? (canPlace ? selected.name : "") : BuildName(target.kind);
+            if (target?.kind == "herb" && target.readyAt > now)
+                label += $" · {Math.Ceiling((target.readyAt - now) / 1000d):0} с";
+            hud.UpdateAim(label, "Поставить", verb, available && canPlace, canUse && !busy && (available || target.kind == "chest"));
+        }
+
+        private bool CanUseFeature(BaseFeature feature, ItemStack held)
+        {
+            if (held == null) return false;
+            if (feature.kind == "water") return held.itemId == config.waterIngredientItemId;
+            return Definition(held.itemId)?.toolClassId is "axe" or "pickaxe";
+        }
+
+        private void StartCommand(string body, bool transfer, string itemInstanceId = null)
         {
             if (busy || pending != null) return;
-            pending = new PendingCommand { body = body, transfer = transfer };
+            pending = new PendingCommand { body = body, transfer = transfer, itemInstanceId = itemInstanceId };
             PlayerPrefs.SetString(PendingKey, JsonUtility.ToJson(pending));
             PlayerPrefs.Save();
             StartCoroutine(Submit());
@@ -280,10 +343,11 @@ namespace ElementalTactics
             busy = true;
             notice = "Отправка команды…";
             if (inventoryOpen != null) ShowInventory();
-            if (pending.transfer)
+            if (pending.transfer || Guid.TryParse(pending.itemInstanceId, out _))
             {
                 var transfer = new Reply<InventoryResult>();
-                yield return api.Send("/inventory-transfers", pending.body, transfer);
+                var path = pending.transfer ? "/inventory-transfers" : $"/item-instances/{pending.itemInstanceId}/actions";
+                yield return api.Send(path, pending.body, transfer);
                 yield return Resolve(transfer.Data?.itemIds != null, transfer.Rejected, transfer.Status, transfer.Error);
             }
             else
@@ -306,7 +370,7 @@ namespace ElementalTactics
                 PlayerPrefs.Save();
             }
             if (status == 409) yield return ReadSnapshot();
-            if (confirmed || status == 409) yield return ReadInventory();
+            if (confirmed || rejected) yield return ReadInventory();
             if (!confirmed) notice = error ?? "Сервер вернул неожиданный ответ. Проверьте результат операции.";
             else if (notice == "Отправка команды…") notice = "Изменения сохранены.";
         }
@@ -342,89 +406,13 @@ namespace ElementalTactics
             var fresh = new Reply<InventoryView>();
             yield return api.Send("/characters/" + hero.id + "/inventories", null, fresh);
             if (fresh.Data?.inventories != null && fresh.Data.items != null && fresh.Data.definitions != null)
+            {
                 inventory = fresh.Data;
+                UpdateHeld();
+            }
             else notice = fresh.Error ?? "От сервера не получен инвентарь.";
         }
 
-        private void ChooseBuild()
-        {
-            if (busy) return;
-            hud.Menu("Чертёж", "Выбран: " + selected.name, hud.CloseMenu);
-            foreach (var option in config.builds)
-            {
-                var materials = string.Join(", ", option.ingredients.Select(cost =>
-                    $"{ItemName(cost.itemId)} {BackpackQuantity(cost.itemId)}/{cost.quantity}"));
-                hud.Choice(option.name + " · " + materials, () =>
-                {
-                    selected = option;
-                    notice = "Выбран чертёж: " + option.name;
-                    hud.CloseMenu();
-                }, selected == option);
-            }
-        }
-
         private string BuildName(string kind) => config.builds.FirstOrDefault(entry => entry.kind == kind)?.name ?? kind;
-        private string ItemName(string itemId) => inventory?.definitions.FirstOrDefault(item => item.id == itemId)?.name ?? itemId;
-
-        private int BackpackQuantity(string itemId)
-        {
-            var backpack = inventory?.inventories.FirstOrDefault(container => container.primary);
-            return backpack == null ? 0 : inventory.items.Where(item => item.inventoryId == backpack.id && item.itemId == itemId)
-                .Sum(item => item.quantity);
-        }
-
-        private void OpenInventory(string chestId)
-        {
-            if (busy) return;
-            inventoryOpen = chestId;
-            StartCoroutine(RefreshInventoryMenu());
-        }
-
-        private IEnumerator RefreshInventoryMenu()
-        {
-            busy = true;
-            notice = "Загрузка инвентаря…";
-            ShowInventory();
-            yield return ReadInventory();
-            if (notice == "Загрузка инвентаря…") notice = "";
-            busy = false;
-            if (inventoryOpen != null) ShowInventory();
-        }
-
-        private void ShowInventory()
-        {
-            var chest = inventory?.inventories.FirstOrDefault(container => container.id == inventoryOpen);
-            var backpack = inventory?.inventories.FirstOrDefault(container => container.primary);
-            hud.Menu(chest?.name ?? (inventoryOpen.Length == 0 ? "Рюкзак" : "Сундук"), notice, () =>
-            {
-                inventoryOpen = null;
-                hud.CloseMenu();
-            });
-            if (pending != null && !busy) hud.Choice("Проверить операцию", Retry, true);
-            if (backpack == null) return;
-            if (inventoryOpen.Length > 0 && chest == null && !busy) hud.Line("Сундук недоступен.");
-            InventoryContents(backpack, chest);
-            if (chest != null) InventoryContents(chest, backpack);
-        }
-
-        private void InventoryContents(Container from, Container to)
-        {
-            var items = inventory.items.Where(item => item.inventoryId == from.id).ToArray();
-            var destination = to == null ? "" : " → " + to.name;
-            hud.Line($"{from.name}{destination} · {items.Length}/{from.capacity}");
-            foreach (var item in items)
-            {
-                var label = $"{ItemName(item.itemId)} × {item.quantity}";
-                if (to == null || busy || pending != null) hud.Line(label);
-                else hud.TransferRow(label, item.quantity, () => TransferItem(item, to.id, 1),
-                    () => TransferItem(item, to.id, item.quantity));
-            }
-        }
-
-        private void TransferItem(ItemStack item, string target, int quantity)
-        {
-            var command = new Transfer { instanceId = item.id, targetInventoryId = target, quantity = quantity };
-            StartCommand(JsonUtility.ToJson(command), true);
-        }
     }
 }

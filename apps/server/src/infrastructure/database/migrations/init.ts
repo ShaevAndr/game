@@ -106,6 +106,12 @@ export const initialMigration: Migration = {
       .addCheckConstraint('item_definition_version_positive', sql`definition_version > 0`).execute();
     await db.schema.createIndex('item_instances_owner').on('item_instances').column('owner_id').execute();
     await sql`CREATE UNIQUE INDEX equipped_slot_owner ON item_instances(owner_id, equipped_slot) WHERE equipped_slot IS NOT NULL`.execute(db);
+    await db.schema.createTable('inventory_ground_items')
+      .addColumn('id', 'uuid', c => c.primaryKey())
+      .addColumn('owner_id', 'uuid', c => c.notNull().references('characters.id').onDelete('cascade'))
+      .addColumn('item', 'jsonb', c => c.notNull())
+      .addColumn('expires_at', 'timestamptz', c => c.notNull()).execute();
+    await db.schema.createIndex('inventory_ground_items_owner_expiry').on('inventory_ground_items').columns(['owner_id', 'expires_at']).execute();
     await db.schema.createTable('inventory_world_reservations').addColumn('instance_id', 'uuid', c => c.primaryKey().references('item_instances.id'))
       .addColumn('owner_id', 'uuid', c => c.notNull().references('characters.id')).addColumn('operation_id', 'uuid', c => c.notNull().unique())
       .addColumn('world_id', 'uuid', c => c.notNull()).execute();

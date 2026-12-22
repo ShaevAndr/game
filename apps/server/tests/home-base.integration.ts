@@ -7,7 +7,7 @@ import { NestFactory } from '@nestjs/core';
 import { MongoClient } from 'mongodb';
 import { Pool } from 'pg';
 import Redis from 'ioredis';
-import type { Account, AccountLogin, Character, HomeBaseState, InventoryView } from '@game/core';
+import { homeBasePlot, type Account, type AccountLogin, type Character, type HomeBaseView, type InventoryView } from '@game/core';
 import { AppModule } from '../src/app.module';
 import { ValidationFilter } from '../src/shared/http/validation.filter';
 import { verifyHomeBase } from './helpers/home-base-infrastructure';
@@ -66,9 +66,14 @@ test('base commands and inventories commit together and survive a server restart
     await server.close();
     app = undefined;
     await start();
-    assert.deepEqual(await request<HomeBaseState>(saved.path), saved.snapshot);
+    assert.deepEqual(await request<HomeBaseView>(saved.path), saved.snapshot);
     const inventory = await request<InventoryView>(saved.invPath);
     assert.equal(inventory.items.find(item => item.id === saved.storedItemId)?.inventoryId, saved.chestId);
+    const [ground] = saved.snapshot.drops;
+    await request(saved.path + '/actions', { operationId: randomUUID(), expectedRevision: saved.snapshot.revision,
+      action: { type: 'pickup', dropId: ground.id, position: ground.position, player: homeBasePlot.spawn } });
+    const restored = await request<InventoryView>(saved.invPath);
+    assert.deepEqual(restored.items.find(item => item.id === saved.droppedItem.id), saved.droppedItem);
   } finally {
     await app?.close();
     if (created) {

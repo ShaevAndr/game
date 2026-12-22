@@ -17,8 +17,9 @@ namespace ElementalTactics
         public static void Play()
         {
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
-            EnsureAssets();
-            EditorSceneManager.OpenScene(ScenePath);
+            EnsureAssets(openForPlay: true);
+            if (EditorSceneManager.GetActiveScene().path != ScenePath)
+                EditorSceneManager.OpenScene(ScenePath);
             EditorApplication.isPlaying = true;
         }
 
@@ -59,17 +60,18 @@ namespace ElementalTactics
             Debug.Log($"Прототип собран: {output}");
         }
 
-        private static void EnsureAssets()
+        private static void EnsureAssets(bool openForPlay = false)
         {
             PlayerSettings.insecureHttpOption = InsecureHttpOption.DevelopmentOnly;
             if (!AssetDatabase.IsValidFolder("Assets/Generated"))
                 AssetDatabase.CreateFolder("Assets", "Generated");
             if (AssetDatabase.LoadAssetAtPath<SceneAsset>(ScenePath) == null)
             {
-                var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+                var mode = openForPlay ? NewSceneMode.Single : NewSceneMode.Additive;
+                var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, mode);
                 if (!EditorSceneManager.SaveScene(scene, ScenePath))
                     throw new InvalidOperationException("Не удалось создать сцену базы.");
-                EditorSceneManager.CloseScene(scene, true);
+                if (!openForPlay) EditorSceneManager.CloseScene(scene, true);
             }
             if (!AssetDatabase.IsValidFolder("Assets/Generated/Resources"))
                 AssetDatabase.CreateFolder("Assets/Generated", "Resources");

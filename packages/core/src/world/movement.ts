@@ -92,6 +92,9 @@ export function worldBlockReachable(p: WorldPosition, target: VoxelPosition, sca
   return distance * scale <= worldMovementRules.reachMeters + epsilon;
 }
 export function worldLineOfSight(region: WorldRegion, from: WorldPosition, to: WorldPosition) {
+  return voxelLineOfSight(from, to, p => worldVoxelSolid(region, p));
+}
+export function voxelLineOfSight(from: WorldPosition, to: WorldPosition, solid: WorldSolid) {
   const end = worldVoxel(to);
   const steps = Math.ceil(Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) / .1);
   for (let i = 0; i < steps; i++) {
@@ -102,7 +105,7 @@ export function worldLineOfSight(region: WorldRegion, from: WorldPosition, to: W
       z: from.z + (to.z - from.z) * t,
     });
     if (axes.every(axis => voxel[axis] === end[axis])) return true;
-    if (worldVoxelSolid(region, voxel)) return false;
+    if (solid(voxel)) return false;
   }
   return true;
 }

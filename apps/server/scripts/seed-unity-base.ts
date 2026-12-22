@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { demoAccounts } from '@game/core';
+import { demoAccounts, waterFillingRecipe } from '@game/core';
 import { NestFactory } from '@nestjs/core';
 import { config } from 'dotenv';
 import { resolve } from 'node:path';
@@ -12,6 +12,7 @@ const materials = [
   { itemId: 'flint', quantity: 12, operationId: 'ad000000-0000-4000-8000-000000000001' },
   { itemId: 'oak-wood', quantity: 16, operationId: 'ad000000-0000-4000-8000-000000000002' },
   { itemId: 'tree-resin', quantity: 3, operationId: 'ad000000-0000-4000-8000-000000000003' },
+  { ...waterFillingRecipe.ingredients[0], operationId: 'ad000000-0000-4000-8000-000000000004' },
 ];
 
 async function main() {

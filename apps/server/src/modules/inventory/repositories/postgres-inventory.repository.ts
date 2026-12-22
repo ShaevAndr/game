@@ -66,6 +66,22 @@ export class PostgresInventoryRepository extends InventoryRepository {
     }
   }
 
+  async saveGroundItem(id: string, item: ItemInstance, expiresAt: number, context: TransactionContext) {
+    await this.db.session(context).insertInto('inventory_ground_items')
+      .values({ id, owner_id: item.ownerId, item: JSON.stringify(item), expires_at: new Date(expiresAt) }).execute();
+  }
+
+  async takeGroundItem(ownerId: string, id: string, now: number, context: TransactionContext) {
+    const row = await this.db.session(context).deleteFrom('inventory_ground_items')
+      .where('id', '=', id).where('owner_id', '=', ownerId).where('expires_at', '>', new Date(now)).returning('item').executeTakeFirst();
+    return row?.item;
+  }
+
+  async deleteExpiredGroundItems(ownerId: string, now: number, context: TransactionContext) {
+    await this.db.session(context).deleteFrom('inventory_ground_items')
+      .where('owner_id', '=', ownerId).where('expires_at', '<=', new Date(now)).execute();
+  }
+
   async claimOperation(id: string, signature: string, context: TransactionContext) {
     const tx = this.db.session(context);
     await tx.insertInto('inventory_operations').values({ id, signature, result: null }).onConflict(conflict => conflict.column('id').doNothing()).execute();

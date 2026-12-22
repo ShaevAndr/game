@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { randomInt, randomUUID } from 'node:crypto';
 import { addEquipmentSamples, equipmentSampleDefinitions, equipmentSampleSignature } from '@game/core';
-import { canonicalJson, findWorldRecipe, receiveInventoryItems, resolveWorldTool, validateWorldRecipePermit, type WorldRecipePermit } from '@game/core';
+import { canonicalJson, findWorldRecipe, receiveInventoryItems, resolveWorldTool, validateWorldRecipePermit, waterFillingRecipe, type WorldRecipePermit } from '@game/core';
 import { consumeIngredients, type RecipeIngredient } from '@game/core';
 import { Content, InventoryCommand, InventoryState, ItemInstance, ItemStack, applyInventoryCommand, availableItemActions, backpackStacks, equipmentBonuses, equipmentAttributeSources, equipmentRequirementBlockers, projectCharacterAttributes, isBattleConsumable } from '@game/core';
 import { z } from 'zod';
@@ -186,6 +186,55 @@ export class InventoryService {
     return updated;
   }
 
+  async fillBackpackFlask(ownerId: string, instanceId: string, content: Content, context: TransactionContext) {
+    const state = await this.state(ownerId, content, context);
+    const instance = this.backpackItem(state, instanceId);
+    const ingredient = waterFillingRecipe.ingredients[0];
+    if (instance.itemId !== ingredient.itemId) throw new BadRequestException('Нужна пустая глиняная фляга');
+    let updated: InventoryState;
+    try {
+      const { states } = applyInventoryCommand([state], { type: 'delete', instanceId, quantity: ingredient.quantity },
+        content.items, content.itemGroups, randomUUID);
+      updated = receiveInventoryItems(states[0], [waterFillingRecipe.output], content.items, randomUUID);
+    } catch (error) { throw new BadRequestException((error as Error).message); }
+    await this.commit([updated], content, context);
+  }
+
+  /** Ground instances are kept outside the public inventory and restored by the scene transaction. */
+  async dropBackpackItem(ownerId: string, instanceId: string, quantity: number, dropId: string, expiresAt: number, content: Content, context: TransactionContext) {
+    const state = await this.state(ownerId, content, context);
+    const instance = this.backpackItem(state, instanceId);
+    await this.checkGroundItemMovement(instance, content, context);
+    let changed: ReturnType<typeof applyInventoryCommand>;
+    try {
+      changed = applyInventoryCommand([state], { type: 'remove', instanceId, quantity }, content.items, content.itemGroups, randomUUID);
+    } catch (error) { throw new BadRequestException((error as Error).message); }
+    const detached = changed.states[0];
+    const item = detached.items.find(item => item.id === changed.result.itemIds[0])!;
+    detached.items = detached.items.filter(entry => entry !== item);
+    await this.commit([detached], content, context);
+    await this.repository.saveGroundItem(dropId, item, expiresAt, context);
+    return { itemId: item.itemId, quantity: item.quantity };
+  }
+
+  async pickUpBackpackItem(ownerId: string, dropId: string, now: number, content: Content, context: TransactionContext) {
+    const state = await this.state(ownerId, content, context);
+    const item = await this.repository.takeGroundItem(ownerId, dropId, now, context);
+    if (!item) throw new BadRequestException('Предмет на земле уже недоступен');
+    await this.checkGroundItemMovement(item, content, context);
+    const primary = state.inventories.find(inventory => inventory.primary)!;
+    let changed: ReturnType<typeof applyInventoryCommand>;
+    try {
+      changed = applyInventoryCommand([{ ...state, items: [...state.items, item] }],
+        { type: 'put', instanceId: item.id, targetInventoryId: primary.id, quantity: item.quantity }, content.items, content.itemGroups, randomUUID);
+    } catch (error) { throw new BadRequestException((error as Error).message); }
+    await this.commit(changed.states, content, context);
+  }
+
+  async clearExpiredGroundItems(ownerId: string, now: number, context: TransactionContext) {
+    await this.repository.deleteExpiredGroundItems(ownerId, now, context);
+  }
+
   /** A blocked cargo remains claimable. Only pure planning failures are recoverable;
    * persistence failures must escape and roll back the caller's entire transaction. */
   async tryReceiveCargo(ownerId: string, loot: { itemId: string; quantity: number }[], content: Content, context: TransactionContext) {
@@ -297,14 +346,25 @@ export class InventoryService {
   }
 
   async reserveWorldTool(ownerId: string, instanceId: string, operationId: string, worldId: string, content: Content, context: TransactionContext) {
-    const state = await this.state(ownerId, content, context);
-    let tool: ReturnType<typeof resolveWorldTool>;
-    const character = await this.characters.get(ownerId, content, context, true);
-    const power = Math.min(1000000, Math.max(1, Math.floor(character.attributes?.effective.strength ?? character.baseAttributes?.strength ?? 10)));
-    try { tool = resolveWorldTool(state, instanceId, content.items, power, Date.now()); }
-    catch (error) { throw new BadRequestException((error as Error).message); }
+    const tool = await this.resolveBackpackTool(ownerId, instanceId, content, context);
     if (!await this.reservations.reserve({ instanceId, ownerId, operationId, worldId }, context)) throw new ConflictException('Инструмент уже используется командой мира');
     return tool;
+  }
+
+  async backpackTool(ownerId: string, instanceId: string, now: number, content: Content, context: TransactionContext) {
+    const tool = await this.resolveBackpackTool(ownerId, instanceId, content, context, now);
+    if ((await this.reservations.forOwner(ownerId, context)).some(entry => entry.instanceId === instanceId)) {
+      throw new ConflictException('Инструмент уже используется командой мира');
+    }
+    return tool;
+  }
+
+  private async resolveBackpackTool(ownerId: string, instanceId: string, content: Content, context: TransactionContext, usedAt?: number) {
+    const state = await this.state(ownerId, content, context);
+    const character = await this.characters.get(ownerId, content, context, true);
+    const power = Math.min(1000000, Math.max(1, Math.floor(character.attributes?.effective.strength ?? character.baseAttributes?.strength ?? 10)));
+    try { return resolveWorldTool(state, instanceId, content.items, power, usedAt ?? Date.now()); }
+    catch (error) { throw new BadRequestException((error as Error).message); }
   }
   async releaseWorldTool(operationId: string, ownerId: string, context: TransactionContext) {
     await this.characters.get(ownerId, undefined, context, true);
@@ -313,6 +373,22 @@ export class InventoryService {
 
   private limits(content: Content) {
     return Object.fromEntries(content.items.map(item => [item.id, item.stackLimit]));
+  }
+
+  private backpackItem(state: InventoryState, id: string) {
+    const primary = state.inventories.find(inventory => inventory.primary);
+    const item = state.items.find(entry => entry.id === id);
+    if (!primary || !item || item.ownerId !== state.ownerId || item.inventoryId !== primary.id || item.equippedSlot) {
+      throw new BadRequestException('Предмет должен быть в основном рюкзаке');
+    }
+    return item;
+  }
+
+  private async checkGroundItemMovement(item: ItemInstance, content: Content, context: TransactionContext) {
+    const definition = content.items.find(entry => entry.id === item.itemId);
+    if (definition && isBattleConsumable(definition, content.itemGroups) && await this.battles.isCharacterInActiveBattle(item.ownerId, context)) {
+      throw new ConflictException(consumableLockedReason);
+    }
   }
 
   private async owners(command: InventoryCommand, context: TransactionContext) {

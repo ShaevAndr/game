@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
-import { homeBasePlot, type HomeBaseBuild, type HomeBaseCommand, type HomeBaseState, type InventoryView } from '@game/core';
+import { homeBaseDropMs, homeBaseFeatures, homeBasePlot, type HomeBaseAction, type HomeBaseBuild,
+  type HomeBaseCommand, type HomeBaseView, type InventoryView } from '@game/core';
 import { Database } from '../../src/infrastructure/database/database.service';
 import { InventoryService } from '../../src/modules/inventory/application/inventory.service';
 
@@ -11,8 +12,8 @@ export async function verifyHomeBase(app: INestApplication, request: Request, he
   const path = `/characters/${heroId}/home-base`;
   const invPath = `/characters/${heroId}/inventories`;
   const getInventory = () => request<InventoryView>(invPath);
-  const getBase = () => request<HomeBaseState>(path);
-  const apply = (command: HomeBaseCommand, status = 201) => request<HomeBaseState>(path + '/actions', command, status);
+  const getBase = () => request<HomeBaseView>(path);
+  const apply = (command: HomeBaseCommand, status = 201) => request<HomeBaseView>(path + '/actions', command, status);
   const place = (kind: HomeBaseBuild, y: number, z: number, expectedRevision: number): HomeBaseCommand => ({
     operationId: randomUUID(), expectedRevision,
     action: { type: 'place', kind, position: { x: 18, y, z }, player: homeBasePlot.spawn },
@@ -22,7 +23,8 @@ export async function verifyHomeBase(app: INestApplication, request: Request, he
     await inventory.receive(heroId, itemId, quantity, randomUUID());
   }
 
-  assert.deepEqual(await getBase(), { revision: 0, objects: [] });
+  assert.deepEqual(await getBase(), { revision: 0, objects: [], drops: [],
+    features: homeBaseFeatures.map(feature => ({ id: feature.id, hp: feature.maxHp })) });
   const before = await getInventory();
   const stone = place('masonry', 1, 17, 0);
   const rival = place('masonry', 1, 18, 0);
@@ -74,5 +76,109 @@ export async function verifyHomeBase(app: INestApplication, request: Request, he
   assert.deepEqual(await apply(harvest), harvested);
   assert.equal(materialCount(await getInventory(), 'healing-herb'), materialCount(beforeHarvest, 'healing-herb') + 2);
   assert.ok(harvested.objects.every(object => object.kind !== 'herb'));
-  return { path, invPath, snapshot: harvested, chestId: chest.inventoryId, storedItemId: item.id };
+
+  const run = (snapshot: HomeBaseView, action: HomeBaseAction, status = 201) =>
+    apply({ operationId: randomUUID(), expectedRevision: snapshot.revision, action }, status);
+  const scene = await request<{ features: typeof homeBaseFeatures; waterIngredientItemId: string }>(path + '/scene');
+  assert.deepEqual(scene.features, homeBaseFeatures);
+  assert.equal(scene.waterIngredientItemId, 'clay-flask');
+  const tree = scene.features[0];
+  const water = scene.features.find(feature => feature.kind === 'water')!;
+  const pick = (await getInventory()).items.find(entry => entry.itemId === 'mining-pick' && entry.inventoryId === heroId)!;
+  const axe = (await inventory.receive(heroId, 'woodcutting-axe', 1, randomUUID())).itemIds[0];
+  const hit = { type: 'hit', position: tree.position, player: homeBasePlot.spawn, instanceId: pick.id } as const;
+  const firstHit: HomeBaseCommand = { operationId: randomUUID(), expectedRevision: harvested.revision, action: hit };
+  await run(harvested, { ...hit, player: { x: 1.5, y: 1, z: 1.5 } }, 400);
+  await run(harvested, { ...hit, instanceId: item.id }, 400);
+  const beforeHits = materialCount(await getInventory(), 'oak-wood');
+  let gathering = await apply(firstHit);
+  const hp = (view: HomeBaseView) => view.features.find(feature => feature.id === tree.id)!.hp;
+  const weakDamage = tree.maxHp - hp(gathering);
+  assert.ok(weakDamage > 0 && hp(gathering) > 0);
+  assert.deepEqual(await apply(firstHit), gathering);
+  assert.equal(materialCount(await getInventory(), 'oak-wood'), beforeHits);
+
+  const db = app.get(Database).sql;
+  const nextHit = { ...hit, instanceId: axe };
+  await db.updateTable('home_bases').set({ data: JSON.stringify({ ...gathering, lastHitAt: Date.now() + 1000 }) })
+    .where('character_id', '=', heroId).execute();
+  await run(gathering, nextHit, 400);
+  for (let count = 0; count < tree.maxHp && hp(gathering) > 0; count++) {
+    await db.updateTable('home_bases').set({ data: JSON.stringify(gathering) }).where('character_id', '=', heroId).execute();
+    const updated = await run(gathering, nextHit);
+    assert.ok(hp(updated) < hp(gathering));
+    if (count === 0) assert.ok(hp(gathering) - hp(updated) > weakDamage);
+    if (hp(updated) > 0) assert.equal(materialCount(await getInventory(), 'oak-wood'), beforeHits);
+    gathering = updated;
+  }
+  assert.equal(hp(gathering), 0);
+  await run(gathering, nextHit, 400);
+  assert.equal(materialCount(await getInventory(), 'oak-wood'), beforeHits + 2);
+
+  const flask = (await inventory.receive(heroId, 'clay-flask', 1, randomUUID())).itemIds[0];
+  const spareFlask = (await inventory.receive(heroId, 'clay-flask', 1, randomUUID())).itemIds[0];
+  const fill: HomeBaseAction = { type: 'fill', instanceId: flask, position: water.position, player: { x: 14.5, y: 1, z: 14.5 } };
+  await run(gathering, { ...fill, position: tree.position }, 400);
+  const fillCommand = { operationId: randomUUID(), expectedRevision: gathering.revision, action: fill };
+  const filled = await apply(fillCommand);
+  assert.deepEqual(await apply(fillCommand), filled);
+  const filledBag = await getInventory();
+  assert.equal(filledBag.items.some(entry => entry.id === flask), false);
+  assert.ok(filledBag.items.some(entry => entry.id === spareFlask && entry.quantity === 1));
+  assert.equal(materialCount(filledBag, 'water-flask'), 1);
+
+  const stackId = (await inventory.receive(heroId, 'flint', 3, randomUUID())).itemIds[0];
+  const footCell = { x: 16, y: 1, z: 16 };
+  const drop: HomeBaseAction = { type: 'drop', instanceId: stackId, quantity: 2, position: footCell, player: homeBasePlot.spawn };
+  await run(filled, { ...drop, position: { x: 17, y: 1, z: 16 } }, 400);
+  const beforeDropAt = Date.now();
+  const dropCommand: HomeBaseCommand = {
+    operationId: randomUUID(), expectedRevision: filled.revision,
+    action: { ...drop, position: { ...footCell, y: 2 }, player: { ...homeBasePlot.spawn, y: 2 } },
+  };
+  const dropped = await apply(dropCommand);
+  assert.deepEqual(await apply(dropCommand), dropped);
+  const ground = dropped.drops[0];
+  assert.ok(ground.expiresAt >= beforeDropAt + homeBaseDropMs && ground.expiresAt <= Date.now() + homeBaseDropMs);
+  assert.equal(ground.itemId, 'flint');
+  assert.equal(ground.quantity, 2);
+  assert.deepEqual(ground.position, footCell);
+  assert.equal((await getInventory()).items.find(entry => entry.id === stackId)?.quantity, 1);
+  const pickup: HomeBaseAction = { type: 'pickup', dropId: ground.id, position: footCell, player: homeBasePlot.spawn };
+  await run(dropped, { ...pickup, position: { x: 17, y: 1, z: 16 } }, 400);
+  const pickupCommand = { operationId: randomUUID(), expectedRevision: dropped.revision, action: pickup };
+  const pickedUp = await apply(pickupCommand);
+  assert.deepEqual(await apply(pickupCommand), pickedUp);
+  assert.deepEqual(pickedUp.drops, []);
+  assert.equal(materialCount(await getInventory(), 'flint'), materialCount(filledBag, 'flint') + 3);
+  await run(pickedUp, pickup, 400);
+
+  const quality = (await getInventory()).items.find(entry => entry.inventoryId === heroId && entry.quality?.version === 1)!;
+  const qualityDrop: HomeBaseAction = { ...drop, instanceId: quality.id, quantity: 1 };
+  const droppedQuality = await run(pickedUp, qualityDrop);
+  await request(`/item-instances/${quality.id}`, undefined, 404);
+  const bagAfterDrop = await getInventory();
+  const primary = bagAfterDrop.inventories.find(entry => entry.primary)!;
+  const free = primary.capacity - bagAfterDrop.items.filter(entry => entry.inventoryId === primary.id && !entry.equippedSlot).length;
+  const filler = await inventory.receive(heroId, 'mining-pick', free, randomUUID());
+  const pickQualityCommand: HomeBaseCommand = {
+    operationId: randomUUID(), expectedRevision: droppedQuality.revision,
+    action: { ...pickup, dropId: droppedQuality.drops[0].id },
+  };
+  await apply(pickQualityCommand, 400);
+  assert.deepEqual(await getBase(), droppedQuality);
+  await inventory.execute({ type: 'delete', instanceId: filler.itemIds[0], quantity: 1 }, randomUUID());
+  const pickedQuality = await apply(pickQualityCommand);
+  assert.deepEqual((await getInventory()).items.find(entry => entry.id === quality.id), quality);
+
+  const toExpire = await run(pickedQuality, { ...drop, quantity: 1 });
+  const expiredDrop = toExpire.drops[0];
+  expiredDrop.expiresAt = Date.now() - 1;
+  await db.updateTable('home_bases').set({ data: JSON.stringify(toExpire) }).where('character_id', '=', heroId).execute();
+  await db.updateTable('inventory_ground_items').set({ expires_at: new Date(expiredDrop.expiresAt) }).where('id', '=', expiredDrop.id).execute();
+  assert.deepEqual((await getBase()).drops, []);
+  await run(toExpire, { ...pickup, dropId: expiredDrop.id }, 400);
+  const saved = await run(toExpire, qualityDrop);
+  assert.equal(await db.selectFrom('inventory_ground_items').select('id').where('id', '=', expiredDrop.id).executeTakeFirst(), undefined);
+  return { path, invPath, snapshot: saved, chestId: chest.inventoryId, storedItemId: item.id, droppedItem: quality };
 }

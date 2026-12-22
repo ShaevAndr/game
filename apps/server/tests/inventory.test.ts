@@ -62,6 +62,9 @@ function fixture() {
       for (const value of inventories) draft(context).inventories[value.ownerId] = structuredClone(value);
       if (failSave) throw new Error('inventory persistence failed');
     },
+    async saveGroundItem() { assert.fail('Unexpected ground item write'); },
+    async takeGroundItem() { assert.fail('Unexpected ground item pickup'); },
+    async deleteExpiredGroundItems() { assert.fail('Unexpected ground item expiry'); },
     async claimOperation(id, signature, context) {
       return draft(context).receipts[id] ??= { signature, result: null };
     },

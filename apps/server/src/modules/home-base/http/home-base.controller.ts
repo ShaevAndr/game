@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Inject, Param, Post } from '@nestjs/common';
-import { homeBaseBuilds, homeBaseCommandSchema, homeBasePlot, worldMovementRules } from '@game/core';
+import { homeBaseBuilds, homeBaseCommandSchema, homeBaseFeatures, homeBasePlot, waterFillingRecipe, worldMovementRules } from '@game/core';
 import { z } from 'zod';
 import { OwnResources } from '../../../shared/http/account-access';
 import { HomeBaseService } from '../application/home-base.service';
@@ -20,6 +20,8 @@ export class HomeBaseController {
       plot: homeBasePlot,
       movement: worldMovementRules,
       builds: Object.entries(homeBaseBuilds).map(([kind, build]) => ({ kind, ...build })),
+      features: homeBaseFeatures,
+      waterIngredientItemId: waterFillingRecipe.ingredients[0].itemId,
     };
   }
 
