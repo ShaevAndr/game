@@ -101,7 +101,7 @@ export const worldDeliveryResultSchema = z.object({
         position: z.object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite() }) })).optional(),
       motion: z.object({ position: z.object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite() }).strict(), velocity: z.object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite() }).strict(), grounded: z.boolean(), sequence: z.number().int().nonnegative() }).strict().optional(),
       inventoryDelivery: z.object({ status: z.enum(['imported', 'available']), reason: z.string().optional() }).strict().optional(),
-      outcome: z.object({ type: z.enum(['start', 'party', 'travel', 'enter', 'leave', 'move', 'idle', 'harvest', 'build', 'fill', 'camp', 'supply', 'rest', 'collect', 'close']), success: z.boolean(),
+      outcome: z.object({ type: z.enum(['start', 'party', 'travel', 'enter', 'leave', 'move', 'idle', 'harvest', 'build', 'fill', 'camp', 'supply', 'rest', 'open-treasure', 'collect', 'close']), success: z.boolean(),
         hit: z.object({ damage: z.number().int().nonnegative(), hp: z.number().int().nonnegative(), maxHp: z.number().int().positive(), destroyed: z.boolean() }).strict().optional(),
         loot: z.array(z.object({ itemId: z.string(), quantity: z.number().int().positive() }).strict()),
         xpGained: z.number().int().nonnegative(), manifestIds: z.array(z.string()) }).strict(),

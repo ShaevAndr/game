@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { campfireBlock, worldIdleIntervalMs, waterFillingRecipe, worldBuildingRecipes, type VoxelPosition } from '@game/core';
+import { campfireBlock, closedTreasureBlock, openTreasureBlock, worldIdleIntervalMs, waterFillingRecipe, worldBuildingRecipes, type VoxelPosition } from '@game/core';
 import { reachableBlock, sameVoxel, directionFrames, worldTools } from './interaction';
 import type { WorldScreenProps } from './world-screen';
 
@@ -29,6 +29,10 @@ export function useWorldControls({ world, playerId, party, partyReady, partyBusy
   const hit = (p: VoxelPosition) => {
     if (controlsLocked || paused || !position || !reachableBlock(position, p, view?.region?.blockSizeMeters)) return;
     const block = view?.region?.blocks.find(entry => sameVoxel(entry.position, p));
+    if (block?.blockId === closedTreasureBlock.id) {
+      world.act({ type: 'open-treasure', position: p });
+      return;
+    }
     const allowed = view?.region?.palette.find(entry => entry.id === block?.blockId)?.allowedToolClassIds ?? [];
     if (tool && !tool.reserved && allowed.includes(tool.toolClassId)) world.act({ type: 'harvest', position: p, toolInstanceId: tool.id });
   };
@@ -39,6 +43,7 @@ export function useWorldControls({ world, playerId, party, partyReady, partyBusy
   };
   const move = (dx: number, dz: number, jump = false) => { if (view && isLeader && !controlsLocked && !paused) return world.act({ type: 'move', frames: directionFrames(view, dx, dz, jump) }); return false; };
   const reason = !selectedBlock ? 'Выберите блок в сцене или в списке рядом.' : !position || !reachableBlock(position, selectedBlock.position, view?.region?.blockSizeMeters) ? 'Подойдите ближе к выбранному блоку.'
+    : blockType?.id === closedTreasureBlock.id ? '' : blockType?.id === openTreasureBlock.id ? 'Отряд уже забрал сокровища.'
     : blockType?.liquid ? canFill ? '' : 'Изготовьте пустую глиняную флягу в «Крафте» и положите её в основной рюкзак.'
       : !blockType?.allowedToolClassIds.length ? 'Этот блок нельзя добывать.' : !tool ? 'В основном рюкзаке нужен подходящий инструмент.'
       : tool.reserved ? 'Инструмент занят предыдущим действием.' : !blockType.allowedToolClassIds.includes(tool.toolClassId) ? 'Выберите подходящий инструмент.' : '';

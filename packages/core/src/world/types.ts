@@ -1,4 +1,5 @@
 import type { GatheringLoot, ResourceType } from '../gathering/types';
+import type { WorldSiteKind } from './sites';
 
 export interface VoxelPosition { x: number; y: number; z: number }
 export interface WorldPosition { x: number; y: number; z: number }
@@ -32,7 +33,8 @@ export interface WorldCatalog {
   toolClasses: { id: string; name: string }[];
   foundationBlockId: string; blocks: WorldBlockDefinition[]; biomes: WorldBiome[];
 }
-export interface WorldCell { id: string; x: number; z: number; biomeId: string }
+export interface WorldCell { id: string; x: number; z: number; biomeId: string; site?: WorldSiteKind }
+export interface WorldSite { kind: WorldSiteKind; approach: VoxelPosition; chest: VoxelPosition; opened: boolean }
 export interface VoxelChunk {
   position: VoxelPosition; size: VoxelPosition;
   /** Palette index 0 is air. Never send this internal palette to the browser. */
@@ -43,6 +45,7 @@ export interface WorldRegion {
   size: VoxelPosition; chunkSize: VoxelPosition; spawn: VoxelPosition; chunks: VoxelChunk[];
   monsters?: import('./monsters').WorldMonster[];
   golemGuardPost?: WorldPosition;
+  site?: WorldSite;
   liquidBlockIds?: string[];
   blockHealth?: Record<string, { hp: number; maxHp: number }>;
   lastHitAt?: Record<string, number>;
@@ -78,7 +81,7 @@ export interface WorldCargoManifest {
 }
 /** Internal result for the application's atomic commit; rolls must not go to the browser. */
 export interface WorldOutcome {
-  type: 'travel' | 'enter' | 'leave' | 'move' | 'idle' | 'harvest' | 'build' | 'fill' | 'camp' | 'supply' | 'rest' | 'collect' | 'close';
+  type: 'travel' | 'enter' | 'leave' | 'move' | 'idle' | 'harvest' | 'build' | 'fill' | 'camp' | 'supply' | 'rest' | 'open-treasure' | 'collect' | 'close';
   hit?: { damage: number; hp: number; maxHp: number; destroyed: boolean };
   success: boolean; loot: GatheringLoot[]; xpGained: number; rolls: number[];
   manifests: WorldCargoManifest[];

@@ -6,7 +6,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { applyWorldCommand, campfireBlock, worldDayDurationMs, createCharacter, createVoxelWorld, defaultWorldSettings, initialWorldCatalog, seedContent, worldView, writeWorldBlock,
-  characterFighter, newBattle, startBattle, type Battle, type WorldEncounterRequest, type Party, type VoxelWorld, type WorldCommand, type WorldCommandResult, type WorldCargoDocument, type WorldActor, findWorldRecipe, waterFillingRecipe, worldVoxel } from '@game/core';
+  characterFighter, newBattle, startBattle, type Battle, type WorldEncounterRequest, type Party, type VoxelWorld, type WorldCommand, type WorldCommandResult, type WorldCargoDocument, type WorldActor, findWorldRecipe, waterFillingRecipe, worldSites, worldVoxel, createWorldMotion, worldRegionSolid } from '@game/core';
 
 // Real Chromium/WebGL and the full application; the API fixture uses the shared pure world rules.
 // PostgreSQL, authorization and RabbitMQ have separate test:world/test:cargo integration checks.
@@ -534,6 +534,38 @@ test('world screen: rendering, targeting, leader movement, recovery, cargo and m
     assert.ok(nightlight < daylight * .8, `daylight ${daylight}, nightlight ${nightlight}`);
     await page.getByLabel('Время экспедиции').filter({ hasText: 'Ночь' }).waitFor();
     assert.equal(world!.revision, litRevision);
+
+    await showButtons();
+    await page.getByRole('button', { name: '← Вернуться на карту' }).click();
+    const originCell = world!.map.find(cell => cell.id === world!.location!.cellId)!;
+    const siteCell = world!.map.find(cell => cell.site && Math.abs(cell.x - originCell.x) + Math.abs(cell.z - originCell.z) === 1)!;
+    const siteName = worldSites[siteCell.site!].name;
+    await page.getByRole('button', { name: new RegExp(`^${siteName},`) }).click();
+    await page.getByRole('button', { name: new RegExp(`^${siteName},.*отряд здесь`) }).click();
+    await page.locator('.world-site-notice').getByText(siteName, { exact: false }).waitFor();
+    const siteRegion = world!.regions.find(area => area.cellId === siteCell.id)!;
+    const { chest } = siteRegion.site!;
+    const viewer = { x: chest.x + .5 - 2 * Math.sign(chest.x - siteRegion.spawn.x), y: chest.y,
+      z: chest.z + .5 - 2 * Math.sign(chest.z - siteRegion.spawn.z) };
+    world!.location!.position = viewer;
+    world!.location!.motion = createWorldMotion(viewer, worldRegionSolid(siteRegion), defaultWorldSettings.blockSizeMeters);
+    world!.location!.monsters = [];
+    world!.revision++;
+    await page.reload();
+    await campFrame.locator('canvas').waitFor();
+    await showButtons();
+    await page.getByText(/Блоки рядом/).click();
+    await page.getByRole('button', { name: /^Сундук с сокровищами/ }).click();
+    const opened = page.waitForResponse(response => response.request().postDataJSON()?.action?.type === 'open-treasure');
+    await page.getByRole('button', { name: 'Открыть сундук', exact: true }).click();
+    assert.equal((await opened).status(), 201);
+    await page.locator('.world-site-notice').getByText('Сундук открыт', { exact: true }).waitFor();
+    const firstTreasure = worldSites[siteCell.site!].loot[0];
+    await received(`${seedContent.items.find(item => item.id === firstTreasure.itemId)!.name} ×${firstTreasure.quantity}`).waitFor();
+    assert.ok(cargo.some(document => document.cargo.some(item => worldSites[siteCell.site!].loot.some(loot => item.itemId === loot.itemId && item.quantity === loot.quantity))));
+    assert.equal(await page.getByRole('button', { name: 'Открыть сундук', exact: true }).isDisabled(), true);
+    await page.getByRole('button', { name: '← Вернуться на карту' }).click();
+    await page.getByRole('button', { name: new RegExp(`^${siteName},.*сундук открыт`) }).waitFor();
   } catch (error) {
     for (const frame of page.frames()) if (frame.url().includes('world.html')) console.error(JSON.stringify({
       trace: await frame.evaluate(() => (window as unknown as { worldInputTrace: unknown[] }).worldInputTrace),

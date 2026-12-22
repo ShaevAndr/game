@@ -22,16 +22,20 @@ export function createPlacedObjectMesh(noa, kind) {
     return mesh;
   }
 
-  if (kind === 'chest') {
-    part(0, .23, 0, .86, .46, .71, '#83502c');
-    part(0, .53, 0, .91, .21, .76, '#ac743c');
-    part(0, .45, 0, .93, .046, .77, '#3f2a22');
+  if (kind === 'chest' || kind === 'open-chest') {
+    const open = kind === 'open-chest';
+    part(0, .125, 0, .86, .25, .71, '#83502c');
+    for (const z of [-.32, .32]) part(0, .34, z, .86, .19, .07, '#83502c');
+    for (const x of [-.395, .395]) part(x, .34, 0, .07, .19, .59, '#83502c');
+    part(0, .53 + (open ? .21 : 0), open ? -.34 : 0, .91, .19, .76, '#ac743c')
+      .rotation.x = open ? 1.25 : 0;
+    part(0, .425, 0, .90, .031, .75, '#3f2a22');
     for (const x of [-.30, .30]) {
-      part(x, .30, 0, .08, .60, .75, '#453f38');
-      part(x, .62, 0, .08, .04, .76, '#453f38');
+      for (const z of [-.367, .367]) part(x, .22, z, .08, .44, .025, '#453f38');
+      if (!open) part(x, .62, 0, .08, .04, .76, '#453f38');
     }
-    part(0, .44, .39, .17, .18, .04, '#e6b860');
-    part(0, .43, .416, .04, .065, .012, '#433525');
+    part(0, .39, .375, .17, .16, .04, '#e6b860');
+    part(0, .38, .401, .04, .055, .012, '#433525');
   } else {
     const ripe = kind === 'ripe-herb';
     const height = ripe ? .72 : .34;

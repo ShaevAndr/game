@@ -4,6 +4,8 @@ import type { GatheringLoot } from '../gathering/types';
 import type { VoxelPosition, VoxelWorld, WorldActor, WorldCell, WorldRegion } from './types';
 import { insideRegion, isWorldLiquid, voxelIndex, voxelNeighbors, worldBlockAt, worldBlockHealth, worldVoxelSolid } from './voxels';
 import type { WorldMember } from './protocol';
+import { closedTreasureBlock, openTreasureBlock } from './sites';
+import type { WorldSiteKind } from './sites';
 
 export interface WorldExpeditionView extends WorldView {
   healthBps?: number;
@@ -14,14 +16,15 @@ export interface WorldExpeditionView extends WorldView {
 export interface CurrentWorldExpedition { worldId: string | null; state: 'active' | 'closing' | null }
 
 export interface WorldView {
-  id: string; revision: number; dayStartedAt?: number; status: VoxelWorld['status']; map: WorldCell[];
+  id: string; revision: number; dayStartedAt?: number; status: VoxelWorld['status']; map: (WorldCell & { treasureOpened?: true })[];
   biomes: { id: string; name: string }[];
   location: Omit<NonNullable<VoxelWorld['location']>, 'monsterClock' | 'conditions'> | null; condition?: WorldCondition; cargo: GatheringLoot[]; xp: number; cargoCapacity: number;
   region: null | {
     cellId: string; revision: number; size: VoxelPosition; blockSizeMeters: number; complete?: true;
+    site?: { kind: WorldSiteKind; approach: VoxelPosition };
     blocks: { position: VoxelPosition; blockId: string; hp?: number; maxHp?: number }[];
     palette: { id: string; name: string; color: string; allowedToolClassIds: string[]; liquid?: true;
-      passable?: true; model?: 'chest' | 'sprout' | 'ripe-herb' }[];
+      passable?: true; model?: 'chest' | 'open-chest' | 'sprout' | 'ripe-herb' }[];
   };
 }
 
@@ -61,22 +64,26 @@ export function worldView(state: VoxelWorld, actor: WorldActor): WorldView {
   }) : [];
   const visibleIds = new Set(blocks.map(block => block.blockId));
   const location = structuredClone(state.location);
+  const openedSites = new Set(state.regions.filter(region => region.site?.opened).map(region => region.cellId));
   if (location) {
     delete location.monsterClock;
     delete location.conditions;
     if (location.motion) delete location.motion.simulatedAt;
   }
   return {
-    id: state.id, revision: state.revision, dayStartedAt: state.dayStartedAt, status: state.status, map: structuredClone(state.map),
+    id: state.id, revision: state.revision, dayStartedAt: state.dayStartedAt, status: state.status,
+    map: state.map.map(cell => ({ ...cell, ...(openedSites.has(cell.id) ? { treasureOpened: true } : {}) })),
     biomes: state.catalog.biomes.map(({ id, name }) => ({ id, name })),
     location, ...(snapshot ? { condition: structuredClone(state.location!.conditions?.[actor.characterId] ?? initialWorldCondition()) } : {}),
     cargo: structuredClone(gatherer?.cargo ?? []),
     xp: gatherer?.xp ?? 0, cargoCapacity: state.settings.cargoCapacity,
     region: snapshot ? { cellId: snapshot.cellId, revision: snapshot.revision, size: { ...snapshot.size },
       blockSizeMeters: state.settings.blockSizeMeters, blocks,
+      ...(snapshot.site ? { site: { kind: snapshot.site.kind, approach: { ...snapshot.site.approach } } } : {}),
       palette: state.catalog.blocks.filter(block => visibleIds.has(block.id)).map(block => ({
         id: block.id, name: block.name, color: block.color, allowedToolClassIds: [...(block.harvest?.allowedToolClassIds ?? [])],
         ...(isWorldLiquid(snapshot, block.id) ? { liquid: true } : {}),
+        ...(block.id === closedTreasureBlock.id ? { model: 'chest' } : block.id === openTreasureBlock.id ? { model: 'open-chest' } : {}),
       })),
     } : null,
   };

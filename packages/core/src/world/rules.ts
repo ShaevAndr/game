@@ -10,7 +10,8 @@ import { runGatheringMinigame, type GatheringMinigameContext } from '../gatherin
 import { validateWorldCatalog, worldCommandSchema, worldSettingsSchema, type WorldCommand } from './config';
 import { generateWorldMap, generateWorldRegion } from './generation';
 import { nextWorldRandom, worldSeed } from './random';
-import { insideRegion, isWorldLiquid, voxelNeighbors, worldBlockAt, worldBlockHealth, worldVoxelSolid, writeWorldBlock } from './voxels';
+import { insideRegion, isWorldLiquid, sameVoxel, voxelNeighbors, worldBlockAt, worldBlockHealth, worldVoxelSolid, writeWorldBlock } from './voxels';
+import { closedTreasureBlock, openTreasureBlock, worldSites } from './sites';
 import type { VoxelWorld, WorldActor, WorldCatalog, WorldGatherer, WorldOutcome, WorldSettings, WorldTool, WorldRecipePermit } from './types';
 
 export function createVoxelWorld(input: {
@@ -67,7 +68,7 @@ export function applyWorldCommand(input: VoxelWorld, rawCommand: WorldCommand, a
   if (input.revision >= Number.MAX_SAFE_INTEGER) throw new Error('Исчерпана ревизия мира');
   const { action } = command;
   if (action.type !== 'harvest' && action.type !== 'build' && action.type !== 'fill' && action.type !== 'camp'
-    && action.type !== 'supply' && action.type !== 'rest' && action.type !== 'collect' && !actor.isLeader)
+    && action.type !== 'supply' && action.type !== 'rest' && action.type !== 'open-treasure' && action.type !== 'collect' && !actor.isLeader)
     throw new Error('Перемещением и завершением экспедиции управляет лидер');
   const state = structuredClone(input);
   const location = state.location!;
@@ -178,6 +179,19 @@ export function applyWorldCommand(input: VoxelWorld, rawCommand: WorldCommand, a
         for (const output of recipe.outputs) addWorldLoot(gatherer.cargo, output);
         outcome.loot = recipe.outputs.map(output => ({ ...output }));
       }
+    } else if (action.type === 'open-treasure') {
+      const { site } = region, p = action.position;
+      if (!site || !sameVoxel(site.chest, p)) throw new Error('Сундук с сокровищами не найден');
+      if (site.opened) throw new Error('Отряд уже открыл этот сундук');
+      if (worldBlockAt(region, p) !== closedTreasureBlock.id || !worldBlockVisible(region, position, p, state.settings.blockSizeMeters))
+        throw new Error('Подойдите к сундуку');
+      const gatherer = actorGatherer(state, actor), { loot } = worldSites[site.kind];
+      checkCargoCapacity(state, gatherer, loot.reduce((sum, drop) => sum + drop.quantity, 0));
+      for (const drop of loot) addWorldLoot(gatherer.cargo, drop);
+      outcome.loot = loot.map(drop => ({ ...drop }));
+      site.opened = true;
+      writeWorldBlock(region, p, openTreasureBlock.id);
+      region.revision++;
     } else if (action.type === 'fill') {
       validateWorldRecipePermit(recipePermit, waterFillingRecipe.id, actor.characterId);
       const p = action.position;

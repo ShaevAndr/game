@@ -82,7 +82,8 @@ export class WorldGatewayService implements OnModuleInit, OnModuleDestroy {
       if (registration.state !== 'active') throw new ConflictException('Экспедиция завершается или уже закрыта');
       if (action.type !== 'collect' && (await this.battles.encounters(worldId, context)).some(row => row.active))
         throw new ConflictException('Сначала завершите бой экспедиции');
-      if (action.type !== 'harvest' && !recipeId && action.type !== 'rest' && action.type !== 'collect' && party.leaderPlayerId !== playerId) throw new ForbiddenException('Отрядом управляет лидер');
+      if (action.type !== 'harvest' && !recipeId && action.type !== 'rest' && action.type !== 'open-treasure'
+        && action.type !== 'collect' && party.leaderPlayerId !== playerId) throw new ForbiddenException('Отрядом управляет лидер');
       const actor = identity(party, session), admissionId = randomUUID();
       const tool = action.type === 'harvest'
         ? await this.inventory.reserveWorldTool(actor.characterId, action.toolInstanceId, admissionId, worldId, content!, context) : undefined;

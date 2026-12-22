@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { ItemDefinition } from '../items';
 import type { WorldCatalog, WorldSettings } from './types';
+import { eligibleWorldSites, worldSites } from './sites';
 
 const contentId = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
 const positive = z.number().int().positive();
@@ -60,6 +61,7 @@ export const worldActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('supply'), recipeId: contentId }).strict(),
   z.object({ type: z.literal('rest'), position: voxelPositionSchema }).strict(),
   z.object({ type: z.literal('fill'), position: voxelPositionSchema }).strict(),
+  z.object({ type: z.literal('open-treasure'), position: voxelPositionSchema }).strict(),
   z.object({ type: z.literal('idle') }).strict(),
   z.object({ type: z.literal('collect') }).strict(),
   z.object({ type: z.literal('close') }).strict(),
@@ -101,6 +103,11 @@ export function validateWorldCatalog(input: WorldCatalog, settingsInput: WorldSe
     if (references.some(id => !blockIds.has(id) || liquids.has(id))) fail(`твёрдые блоки биома ${biome.id}`);
     if (biome.trees.some(tree => settings.maxGroundHeight + tree.height + 2 >= settings.regionSize.y)) fail(`деревья не помещаются в ${biome.id}`);
     if (biome.veins.some(vein => vein.minDepth > vein.maxDepth)) fail(`глубина жил ${biome.id}`);
+  }
+  for (const kind of eligibleWorldSites(catalog, settings)) {
+    if (worldSites[kind].loot.some(drop => !items.some(item => item.id === drop.itemId && !item.equipSlot && !item.effects?.length && !item.heal))) {
+      fail(`сокровища: ${worldSites[kind].name}`);
+    }
   }
   return catalog;
 }

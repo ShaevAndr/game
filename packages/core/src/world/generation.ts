@@ -1,6 +1,9 @@
 import { worldSettingsSchema } from './config';
 import { worldSeed } from './random';
 import { createWorldRelief } from './relief';
+import { placeWorldSites } from './sites';
+import { buildWorldSite } from './site-generation';
+import { campfireBlock } from './camp';
 import { voxelIndex } from './voxels';
 import type { VoxelChunk, VoxelPosition, WorldCatalog, WorldCell, WorldRegion, WorldSettings } from './types';
 
@@ -15,6 +18,7 @@ export function generateWorldMap(seed: number, catalog: WorldCatalog, input: Wor
     if (!biome) throw new Error('Некорректные веса биомов');
     cells.push({ id: `${x}:${z}`, x, z, biomeId: biome.id });
   }
+  placeWorldSites(cells, seed, catalog, settings);
   return cells;
 }
 
@@ -36,7 +40,7 @@ export function generateWorldRegion(seed: number, map: WorldCell[], cellId: stri
     + worldSeed(regionSeed, `height:${x}:${z}`) % (settings.maxGroundHeight - settings.minGroundHeight + 1);
   const reliefAt = createWorldRelief(regionSeed, settings, biome);
   const spawnHeight = reliefAt?.(center.x, center.z).height ?? heightAt(center.x, center.z);
-  const set = (p: VoxelPosition, block: string) => { dense[voxelIndex(p, size)] = block; };
+  const set = (p: VoxelPosition, block: string | null) => { dense[voxelIndex(p, size)] = block; };
   for (let z = 0; z < size.z; z++) for (let x = 0; x < size.x; x++) {
     const isSpawn = Math.abs(x - center.x) <= 1 && Math.abs(z - center.z) <= 1;
     const relief = isSpawn ? undefined : reliefAt?.(x, z);
@@ -80,6 +84,11 @@ export function generateWorldRegion(seed: number, map: WorldCell[], cellId: stri
     for (const p of trunk) set(p, tree.trunkBlockId);
     for (const p of crown) set(p, tree.crownBlockId);
   }
+  const spawn = { ...center, y: spawnHeight };
+  const site = cell.site && buildWorldSite(cell.site, regionSeed, {
+    size, spawn, stone: biome.stoneBlockId, surface: biome.surfaceBlockId,
+    set, get: p => dense[voxelIndex(p, size)],
+  }, catalog.blocks.some(block => block.id === campfireBlock.id));
   const chunkSize = settings.chunkSize;
   const chunks: VoxelChunk[] = [];
   for (let y = 0; y < size.y; y += chunkSize.y) for (let z = 0; z < size.z; z += chunkSize.z) for (let x = 0; x < size.x; x += chunkSize.x) {
@@ -98,7 +107,7 @@ export function generateWorldRegion(seed: number, map: WorldCell[], cellId: stri
   }
   return {
     cellId, seed: regionSeed, revision: 0, size: { ...size }, chunkSize: { ...chunkSize },
-    spawn: { ...center, y: spawnHeight }, chunks,
+    spawn, chunks, ...(site ? { site } : {}),
     ...(reliefAt && biome.relief ? { liquidBlockIds: [biome.relief.waterBlockId] } : {}),
   };
 }

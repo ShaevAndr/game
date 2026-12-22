@@ -100,7 +100,7 @@ Publisher confirm не завершает игровую команду: тре�
 
 | Модуль | Ответственность | Хранение |
 | --- | --- | --- |
-| `world` (отдельный процесс) | Экспедиции, снимки, позиция отряда, груз, постоянный опыт добычи, квитанции и манифесты | PostgreSQL, только схема `world` |
+| `world` (отдельный процесс) | Экспедиции, снимки, позиция отряда, интересные места, груз, постоянный опыт добычи, квитанции и манифесты | PostgreSQL, только схема `world` |
 | `world-journal` / `world-gateway` | Допуск актуальной группы и героя, порядок команд/отзыва прав, восстановление доставки | PostgreSQL `world_journal_worlds`, `world_journal_entries`; RabbitMQ для команд, REST для чтения |
 | `world-cargo` | Неизменяемые документы груза, импорт, квитанции и доставка подтверждений | PostgreSQL `world_cargo_imports`, `world_cargo_operations`, `world_cargo_ack_outbox`; имущество через `InventoryService` |
 | `home-base` | Личный участок героя, блоки, размещённые предметы и посадки | PostgreSQL `home_bases`, `home_base_operations`; расходы, награды и контейнеры через `InventoryService` |

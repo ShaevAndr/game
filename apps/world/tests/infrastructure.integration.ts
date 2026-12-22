@@ -1,4 +1,4 @@
-import { worldVoxel } from '@game/core';
+import { worldSites, worldVoxel, type WorldRegion } from '@game/core';
 import 'reflect-metadata';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -67,7 +67,7 @@ test('PostgreSQL world service: process restart, concurrent commands, atomic rol
   }
   const actor: WorldIdentity = { playerId: randomUUID(), characterId: randomUUID(), membershipId: randomUUID(), partyId: randomUUID() };
   const member: WorldIdentity = { ...actor, playerId: randomUUID(), characterId: randomUUID(), membershipId: randomUUID() };
-  const worldId = randomUUID();
+  const worldId = randomUUID(), nextWorldId = randomUUID();
   const query = (identity = actor) => new URLSearchParams({ ...identity }).toString();
   const state = (identity = actor) => request<WorldView>(`/expeditions/${worldId}?${query(identity)}`);
   const act = (body: unknown, expected = 201) => request<WorldCommandResult>(`/expeditions/${worldId}/actions`, 'POST', body, expected);
@@ -269,10 +269,41 @@ test('PostgreSQL world service: process restart, concurrent commands, atomic rol
       assert.ok(receiptRows.every(row => !JSON.stringify(row.result).includes('"blocks"') && !JSON.stringify(row.result).includes('"seed"')));
       for (const row of (await owner!.query('SELECT data, hash FROM world.manifests WHERE world_id=$1', [worldId])).rows)
         assert.equal(createHash('sha256').update(canonicalJson(row.data)).digest('hex'), row.hash);
-      const next = { ...startRequest, worldId: randomUUID(), operationId: randomUUID() };
+      const next = { ...startRequest, worldId: nextWorldId, operationId: randomUUID() };
       await request('/expeditions', 'POST', next, 201);
       const newView = await request<WorldView>(`/expeditions/${next.worldId}?${query()}`);
       assert.equal(newView.xp, before.xp); assert.deepEqual(newView.cargo, []);
+    });
+
+    await t.test('a landmark chest grants cargo once across concurrent opens, restart and re-entry', async () => {
+      const read = (identity = actor) => request<WorldView>(`/expeditions/${nextWorldId}?${query(identity)}`);
+      const send = (body: ReturnType<typeof makeCommand>, expected = 201) =>
+        request<WorldCommandResult>(`/expeditions/${nextWorldId}/actions`, 'POST', body, expected);
+      const initialView = await read(), origin = initialView.map.find(cell => cell.id === initialView.location!.cellId)!;
+      const cell = initialView.map.find(cell => cell.site && Math.abs(cell.x - origin.x) + Math.abs(cell.z - origin.z) === 1)!;
+      const traveled = await send(makeCommand(initialView.revision, { type: 'travel', cellId: cell.id }));
+      const entered = await send(makeCommand(traveled.revision, { type: 'enter' }));
+      const { data: area } = (await owner!.query<{ data: WorldRegion }>('SELECT data FROM world.regions WHERE world_id=$1 AND cell_id=$2', [nextWorldId, cell.id])).rows[0];
+      const { chest, kind } = area.site!;
+      assert.equal((await read()).region?.site?.kind, kind);
+      const open = { type: 'open-treasure', position: chest };
+      await send(makeCommand(entered.revision, open), 400);
+      const position = { x: chest.x + .5 - 2 * Math.sign(chest.x - area.spawn.x), y: chest.y, z: chest.z + .5 - 2 * Math.sign(chest.z - area.spawn.z) };
+      await owner!.query("UPDATE world.geometry SET data=jsonb_set(data,'{location,position}',$2::jsonb) WHERE world_id=$1", [nextWorldId, JSON.stringify(position)]);
+      const commands = [actor, member].map(who => makeCommand(entered.revision, open, who));
+      const replies = await Promise.all(commands.map(body => dispatch(nextWorldId, body as ExecuteWorldRequest)));
+      assert.deepEqual(replies.map(result => result.status).sort(), [201, 409]);
+      const winner = replies.findIndex(result => result.status === 201), reward = replies[winner].body as WorldCommandResult;
+      assert.deepEqual(reward.outcome.loot, worldSites[kind].loot);
+      await stop(child); child = await start(restricted.toString());
+      assert.deepEqual(await send(commands[winner]), reward);
+      assert.deepEqual((await read(commands[winner].actor)).cargo, reward.outcome.loot);
+      assert.deepEqual((await read(commands[1 - winner].actor)).cargo, []);
+      const left = await send(makeCommand(reward.revision, { type: 'leave' }));
+      await send(makeCommand(left.revision, { type: 'enter' }));
+      const revisited = await read();
+      assert.equal(revisited.map.find(entry => entry.id === cell.id)?.treasureOpened, true);
+      assert.ok(revisited.region?.palette.some(block => block.model === 'open-chest'));
     });
   } finally {
     for (const child of children) await stop(child);

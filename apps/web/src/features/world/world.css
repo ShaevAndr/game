@@ -63,3 +63,22 @@
 
 .world-clock { color: #d4dfca; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .world-expedition-bar { flex-wrap: wrap; }
+
+.world-map-site { border-color: #9c8052; background: linear-gradient(140deg, #423723, #262a24); }
+.world-map-site > span { color: #e4c487; }
+.world-map-site strong { white-space: normal; overflow-wrap: anywhere; }
+.world-map-site:disabled { opacity: .8; }
+.world-site-notice {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 5px 16px;
+  padding: 10px 14px;
+  border: 1px solid #6f5c3a;
+  border-radius: 8px;
+  background: #2a281e;
+}
+.world-site-notice strong { color: #ead4a6; font-size: 13px; }
+.world-site-notice strong span { color: #d3ae6e; margin-right: 5px; }
+.world-site-notice p { margin: 0; color: #c3b598; font-size: 12px; }
