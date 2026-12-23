@@ -12,12 +12,13 @@ namespace ElementalTactics
         private Vector2 origin;
         private Vector2 delta;
         public Vector2 Direction { get; private set; }
+        public bool TouchOnly { get; set; }
 
         public void OnInitializePotentialDrag(PointerEventData e) => e.useDragThreshold = false;
 
         public void OnPointerDown(PointerEventData e)
         {
-            if (pointer.HasValue || e.button != PointerEventData.InputButton.Left) return;
+            if (pointer.HasValue || e.button != PointerEventData.InputButton.Left || (TouchOnly && e.pointerId < 0)) return;
             pointer = e.pointerId;
             origin = e.position;
         }
@@ -70,6 +71,10 @@ namespace ElementalTactics
         private static readonly Color EmptyFrame = new(.20f, .21f, .18f);
         private static readonly Color ItemFrame = new(.48f, .42f, .27f);
         private Canvas canvas;
+        private BaseMenuPreviews previews;
+        private GraphicRaycaster raycaster;
+        private PointerEventData pointer;
+        private readonly List<RaycastResult> pointerHits = new();
         private Font font;
         private RectTransform controls;
         private RectTransform modal;
@@ -77,17 +82,20 @@ namespace ElementalTactics
         private Text status;
         private Text aim;
         private Text held;
+        private Text depth;
+        private BaseHudIcon crosshair;
         private BaseHudIcon buildIcon;
         private BaseHudIcon useIcon;
         private Button buildButton;
         private Button useButton;
         private Button retryButton;
+        private Button mouseButton;
         private DragControl look;
         private DragControl walk;
 
         public bool MenuOpen => modal != null;
         public Vector2 Walk => walk.Direction;
-        public Vector2 Look() => look.TakeDelta() * .23f;
+        public Vector2 TouchLook() => look.TakeDelta() * .23f;
 
         public void Open()
         {
@@ -98,14 +106,28 @@ namespace ElementalTactics
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(760f, 530f);
             scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
-            gameObject.AddComponent<GraphicRaycaster>();
+            raycaster = gameObject.AddComponent<GraphicRaycaster>();
             var input = new GameObject("Ввод", typeof(EventSystem), typeof(StandaloneInputModule));
             input.transform.SetParent(transform, false);
-            input.GetComponent<EventSystem>().sendNavigationEvents = false;
+            var events = input.GetComponent<EventSystem>();
+            events.sendNavigationEvents = false;
+            pointer = new PointerEventData(events);
+        }
+
+        private BaseMenuPreviews Previews => previews ??= new BaseMenuPreviews(transform);
+
+        private void OnDestroy() => previews?.Dispose();
+
+        public bool OverControls(Vector2 cursor)
+        {
+            pointer.position = cursor;
+            pointerHits.Clear();
+            raycaster.Raycast(pointer, pointerHits);
+            return pointerHits.Count > 0 && pointerHits[0].gameObject != look.gameObject;
         }
 
         public void ShowControls(Action choose, Action inventory, Action refresh, Action leave,
-            Action place, Action interact, Action jump, Action retry)
+            Action place, Action interact, Action jump, Action retry, Action toggleMouse)
         {
             HideControls();
             controls = Rect("Управление", transform);
@@ -114,18 +136,21 @@ namespace ElementalTactics
             Fit(view);
             Image(view, Color.clear);
             look = view.gameObject.AddComponent<DragControl>();
+            look.TouchOnly = true;
 
             var toolbar = Rect("Меню", controls);
-            Pin(toolbar, Vector2.one, Vector2.one, new Vector2(-278f, -72f), new Vector2(-18f, -12f));
+            Pin(toolbar, Vector2.one, Vector2.one, new Vector2(-344f, -72f), new Vector2(-18f, -12f));
             Row(toolbar);
-            IconButton(toolbar, "Чертёж", BaseGlyph.Blueprint, choose);
-            IconButton(toolbar, "Рюкзак", BaseGlyph.Backpack, inventory);
+            mouseButton = IconButton(toolbar, "Скрыть курсор · Tab", BaseGlyph.Crosshair, toggleMouse);
+            PreviewButton(toolbar, "Чертёж", "blueprint", choose);
+            PreviewButton(toolbar, "Рюкзак", "backpack", inventory);
             IconButton(toolbar, "Обновить", BaseGlyph.Refresh, refresh);
-            IconButton(toolbar, "К карте", BaseGlyph.Map, leave);
+            PreviewButton(toolbar, "К карте", "map", leave);
 
-            Icon(controls, BaseGlyph.Crosshair, 24f, Paper);
-            aim = Label(controls, "", 27, TextAnchor.MiddleCenter);
-            Pin(aim.rectTransform, new Vector2(.1f, .5f), new Vector2(.9f, .5f), new Vector2(0f, -64f), new Vector2(0f, -22f));
+            crosshair = Icon(controls, BaseGlyph.Crosshair, 24f, Paper);
+            aim = Label(controls, "", 23, TextAnchor.MiddleCenter);
+            depth = Label(controls, "", 21, TextAnchor.MiddleLeft);
+            Pin(depth.rectTransform, Vector2.up, Vector2.up, new Vector2(18f, -72f), new Vector2(237f, -12f));
 
             var pad = Rect("Движение", controls);
             Pin(pad, Vector2.zero, Vector2.zero, new Vector2(18f, 16f), new Vector2(150f, 148f));
@@ -164,16 +189,24 @@ namespace ElementalTactics
             controls = null;
         }
 
-        public void UpdateAim(string target, string placement, string interaction, bool canPlace, bool canUse)
+        public void MouseMode(bool touch, bool captured)
+        {
+            if (mouseButton.gameObject.activeSelf == touch) mouseButton.gameObject.SetActive(!touch);
+            var label = captured ? "Показать курсор · Tab" : "Скрыть курсор · Tab";
+            if (mouseButton.name != label) mouseButton.name = label;
+            mouseButton.interactable = !captured;
+        }
+
+        public void UpdateAim(string target, string interaction, bool canPlace, bool canUse, bool centered, Vector2 cursor)
         {
             if (aim.text != target) aim.text = target;
-            if (!string.IsNullOrEmpty(placement) && buildButton.name != placement) buildButton.name = placement;
+            if (crosshair.gameObject.activeSelf != centered) crosshair.gameObject.SetActive(centered);
+            PositionAim(centered, cursor);
             if (!string.IsNullOrEmpty(interaction) && useButton.name != interaction) useButton.name = interaction;
             useIcon.Glyph = interaction switch
             {
                 "Открыть" => BaseGlyph.Chest,
                 "Собрать" => BaseGlyph.Herb,
-                "Разобрать" => BaseGlyph.Remove,
                 "Ударить" => BaseGlyph.Strike,
                 "Наполнить" => BaseGlyph.Fill,
                 "Подобрать" => BaseGlyph.Pickup,
@@ -185,9 +218,38 @@ namespace ElementalTactics
             useIcon.color = canUse ? Gold : Dimmed;
         }
 
+        private void PositionAim(bool centered, Vector2 cursor)
+        {
+            var rect = aim.rectTransform;
+            if (centered)
+            {
+                rect.pivot = Vector2.one * .5f;
+                Pin(rect, new Vector2(.1f, .5f), new Vector2(.9f, .5f), new Vector2(0f, -94f), new Vector2(0f, -22f));
+                aim.alignment = TextAnchor.MiddleCenter;
+                return;
+            }
+
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(controls, cursor, null, out var point);
+            var bounds = controls.rect;
+            var width = Mathf.Min(385f, bounds.width * .45f);
+            var toLeft = point.x + width + 15f > bounds.xMax;
+            rect.anchorMin = rect.anchorMax = Vector2.one * .5f;
+            rect.pivot = new Vector2(toLeft ? 1f : 0f, 1f);
+            rect.sizeDelta = new Vector2(width, 72f);
+            rect.anchoredPosition = new Vector2(point.x + (toLeft ? -15f : 15f),
+                Mathf.Clamp(point.y - 12f, bounds.yMin + 72f, bounds.yMax));
+            aim.alignment = toLeft ? TextAnchor.UpperRight : TextAnchor.UpperLeft;
+        }
+
         public void HeldName(string name)
         {
             if (controls != null && held.text != name) held.text = name ?? "";
+        }
+
+        public void Depth(float meters)
+        {
+            var value = meters >= .1f ? $"Глубина {meters:0.0} м" : "";
+            if (depth.text != value) depth.text = value;
         }
 
         public void Status(string message, bool retry, bool busy)
@@ -258,18 +320,29 @@ namespace ElementalTactics
 
         public void Choice(string label, Action click, bool selected = false) => AddButton(list, label, click, selected ? Highlight : ButtonColor);
 
-        public void BlueprintLayer(IReadOnlyList<string> rows)
+        public void BlueprintLayers(int count, int current, Action<int> select)
         {
-            var columns = 0;
-            foreach (var row in rows) columns = Mathf.Max(columns, row.Length);
-            if (columns == 0) return;
+            var tabs = Rect("Слои", list);
+            Row(tabs);
+            tabs.gameObject.AddComponent<LayoutElement>().minHeight = 46f;
+            for (var index = 0; index < count; index++)
+            {
+                var layer = index;
+                var button = AddButton(tabs, $"Слой {layer + 1}", () => select(layer), layer == current ? Highlight : ButtonColor);
+                button.GetComponent<LayoutElement>().minHeight = 46f;
+                button.interactable = layer != current;
+            }
+        }
 
+        public void BlueprintLayer(IReadOnlyList<string[]> layers, int current, int columns, int rows)
+        {
             var layer = Rect("Сетка слоя", list);
             var graphic = layer.gameObject.AddComponent<BaseBlueprintGrid>();
             graphic.raycastTarget = false;
-            var size = Mathf.Min(586f / columns, 36f);
-            layer.gameObject.AddComponent<LayoutElement>().minHeight = rows.Count * size;
-            graphic.Show(rows, columns, size, InventoryPanel, ButtonColor);
+            var size = Mathf.Min(460f / (columns + 2), 50f);
+            layer.gameObject.AddComponent<LayoutElement>().minHeight = (rows + 2) * size;
+            var atlas = Previews.BlueprintAtlas(out var uvs);
+            graphic.Show(layers, current, columns, rows, atlas, uvs);
         }
 
         public void InventoryGrid(string title, int capacity, IReadOnlyList<BaseInventorySlot> items)
@@ -331,8 +404,9 @@ namespace ElementalTactics
                 return;
             }
 
-            var glyph = BaseHudIcon.ForItem(item);
-            Icon(surface, glyph, 40f, BaseHudIcon.ItemColor(glyph));
+            var preview = Rect("Модель", surface);
+            Pin(preview, Vector2.zero, Vector2.one, Vector2.one * 3f, Vector2.one * -3f);
+            PreviewImage(preview, Previews.Item(item.ItemId, item.Kind, item.ToolClassId));
             if (item.Quantity > 1)
             {
                 var quantity = Label(surface, item.Quantity.ToString(), 16, TextAnchor.LowerRight);
@@ -343,6 +417,7 @@ namespace ElementalTactics
                 var button = cell.gameObject.AddComponent<BaseInventorySlotButton>();
                 button.targetGraphic = background;
                 button.onClick.AddListener(() => item.Open());
+                button.TakeInHand = item.TakeInHand;
             }
         }
 
@@ -398,11 +473,37 @@ namespace ElementalTactics
             return button;
         }
 
+        public void BuildChoice(string kind, string title, Action click, bool selected = false)
+        {
+            var button = AddButton(list, title, click, selected ? Highlight : ButtonColor);
+            var label = button.GetComponentInChildren<Text>();
+            Pin(label.rectTransform, Vector2.zero, Vector2.one, new Vector2(62f, 0f), new Vector2(-12f, 0f));
+            label.alignment = TextAnchor.MiddleLeft;
+            var picture = Rect("Модель", button.transform);
+            Pin(picture, new Vector2(0f, .5f), new Vector2(0f, .5f), new Vector2(10f, -23f), new Vector2(56f, 23f));
+            PreviewImage(picture, Previews.Build(kind));
+        }
+
+        private static void PreviewImage(RectTransform rect, Texture texture)
+        {
+            var preview = rect.gameObject.AddComponent<RawImage>();
+            preview.texture = texture;
+            preview.raycastTarget = false;
+        }
+
         private Button IconButton(Transform parent, string title, BaseGlyph glyph, Action click, Color? color = null)
         {
             var button = Button(parent, title, click, color ?? ButtonColor);
             Icon(button.transform, glyph, 36f, Paper);
             return button;
+        }
+
+        private void PreviewButton(Transform parent, string title, string model, Action click)
+        {
+            var button = Button(parent, title, click, ButtonColor);
+            var preview = Rect("Модель", button.transform);
+            Pin(preview, Vector2.one * .5f, Vector2.one * .5f, -Vector2.one * 22f, Vector2.one * 22f);
+            PreviewImage(preview, Previews.Build(model));
         }
 
         private static Button Button(Transform parent, string title, Action click, Color color)

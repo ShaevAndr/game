@@ -17,6 +17,7 @@
   <div id="loading" role="status" aria-live="polite">Загрузка базы…</div>
   <script>
     const canvas = document.querySelector('#unity-canvas');
+    canvas.addEventListener('contextmenu', event => event.preventDefault());
     const loading = document.querySelector('#loading');
     const config = {
       dataUrl: 'Build/{{{ DATA_FILENAME }}}',

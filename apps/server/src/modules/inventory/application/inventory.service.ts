@@ -151,6 +151,25 @@ export class InventoryService {
     } catch (error) { throw new BadRequestException((error as Error).message); }
   }
 
+  async emptyContainerStatus(ownerId: string, inventoryId: string, content: Content, context: TransactionContext):
+    Promise<'empty' | 'not-empty' | 'unavailable'> {
+    const state = await this.state(ownerId, content, context);
+    if (!state.inventories.some(inventory => inventory.id === inventoryId && !inventory.primary)) {
+      return 'unavailable';
+    }
+    if (state.items.some(item => item.inventoryId === inventoryId)) {
+      return 'not-empty';
+    }
+    return 'empty';
+  }
+
+  async removeEmptyContainer(ownerId: string, inventoryId: string, content: Content, context: TransactionContext):
+    Promise<'removed' | 'not-empty' | 'unavailable'> {
+    const status = await this.emptyContainerStatus(ownerId, inventoryId, content, context);
+    if (status !== 'empty') return status;
+    return await this.repository.deleteEmptyContainer(ownerId, inventoryId, context) ? 'removed' : 'unavailable';
+  }
+
   /** Persists states and refreshes the owner character projections in the caller's transaction. */
   async commit(states: InventoryState[], content: Content, context: TransactionContext) {
     for (const state of states) {

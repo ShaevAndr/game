@@ -18,15 +18,35 @@ namespace ElementalTactics
         public Movement movement;
         public BuildOption[] builds;
         public BaseFeature[] features;
+        public TerrainConfig terrain;
         public string waterIngredientItemId;
     }
-    [Serializable] internal sealed class Plot { public Cell size; public Point spawn; public float blockSizeMeters; }
+    [Serializable] internal sealed class Plot { public Cell size; public Point spawn; public float blockSizeMeters; public int minY; }
+    [Serializable] internal sealed class TerrainConfig
+    {
+        public TerrainLayer[] layers;
+        public TerrainCell[] cells;
+        public TerrainMaterial[] materials;
+    }
+    [Serializable] internal sealed class TerrainLayer { public int minY, maxY; public string kind; }
+    [Serializable] internal sealed class TerrainCell { public Cell position; public string kind; }
+    [Serializable] internal sealed class TerrainChange { public Cell position; public int hp; }
+    [Serializable] internal sealed class TerrainMaterial
+    {
+        public string kind, name, color, preferredToolClassId;
+        public int maxHp;
+    }
     [Serializable] internal sealed class Movement
     {
         public float widthMeters, heightMeters, speedMeters, jumpMeters, gravityMeters, stepMeters, reachMeters;
     }
 
-    [Serializable] internal sealed class BuildOption { public string kind; public string name; public MaterialCost[] ingredients; }
+    [Serializable] internal sealed class BuildOption
+    {
+        public string kind, name, primaryIngredientItemId, preferredToolClassId;
+        public int maxHp;
+        public MaterialCost[] ingredients, salvage;
+    }
     [Serializable] internal sealed class MaterialCost { public string itemId; public int quantity; }
 
     [Serializable] internal struct Cell
@@ -50,6 +70,7 @@ namespace ElementalTactics
         public PlacedObject[] objects;
         public BaseFeatureState[] features;
         public BaseDrop[] drops;
+        public TerrainChange[] terrainChanges;
     }
 
     [Serializable] internal sealed class BaseFeature
@@ -74,6 +95,7 @@ namespace ElementalTactics
         public Cell position;
         public string inventoryId;
         public long readyAt;
+        public int hp;
     }
 
     [Serializable] internal class TargetAction

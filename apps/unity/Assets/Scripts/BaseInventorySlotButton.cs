@@ -10,15 +10,18 @@ namespace ElementalTactics
         public int Quantity;
         public bool Held, Selected;
         public Action Open;
+        public Action TakeInHand;
     }
 
     internal sealed class BaseInventorySlotButton : Button
     {
+        public Action TakeInHand { private get; set; }
+
         public override void OnPointerClick(PointerEventData eventData)
         {
             if (eventData.button == PointerEventData.InputButton.Right)
             {
-                if (IsActive() && IsInteractable()) onClick.Invoke();
+                if (IsActive() && IsInteractable()) TakeInHand?.Invoke();
                 return;
             }
             base.OnPointerClick(eventData);

@@ -28,8 +28,8 @@ namespace ElementalTactics
             return backpack != null && item.inventoryId == backpack.id && string.IsNullOrEmpty(item.equippedSlot);
         }
 
-        private BuildOption BuildForItem(string itemId) => config?.builds.FirstOrDefault(option =>
-            option.ingredients.Length == 1 && option.ingredients[0].itemId == itemId);
+        private BuildOption BuildForItem(string itemId) =>
+            config?.builds.FirstOrDefault(option => option.primaryIngredientItemId == itemId);
 
         private void RememberHeld(string id)
         {
@@ -59,11 +59,11 @@ namespace ElementalTactics
             hud.HeldName(selected?.name);
         }
 
-        private void HoldItem(ItemStack item)
+        private void HoldItem(ItemStack item, bool toggle = true)
         {
-            if (busy || !CanHold(item)) return;
+            if (busy || pending != null || !CanHold(item)) return;
             selected = null;
-            RememberHeld(heldItemId == item.id ? "" : item.id);
+            RememberHeld(toggle && heldItemId == item.id ? "" : item.id);
             UpdateHeld();
             CloseInventory();
         }
@@ -115,6 +115,9 @@ namespace ElementalTactics
                     .OrderBy(item => item.equippedSlot).Select(item => Slot(item, backpack, null)).ToArray();
                 if (equipment.Length > 0) hud.InventoryGrid("Экипировка", equipment.Length, equipment);
             }
+            if (chest != null) hud.Line(inventory.items.Any(item => item.inventoryId == chest.id)
+                ? "Освободите сундук перед разрушением."
+                : "Пустой сундук можно разбить инструментом на участке.");
             InventoryContents(backpack, chest);
             if (chest != null) InventoryContents(chest, backpack);
         }
@@ -136,6 +139,7 @@ namespace ElementalTactics
                 ToolClassId = definition?.toolClassId, Quantity = item.quantity, Held = heldItemId == item.id,
                 FrameColor = item.quality?.rank?.frameColor,
                 Open = () => { if (!busy) ShowItemActions(item, from, to); },
+                TakeInHand = CanHold(item) ? () => HoldItem(item, toggle: false) : null,
             };
         }
 

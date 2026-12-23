@@ -7,6 +7,7 @@ export abstract class InventoryRepository {
   abstract instance(id: string, context?: TransactionContext): Promise<ItemInstance | undefined>;
   abstract inventoryOwner(id: string, context?: TransactionContext): Promise<string | undefined>;
   abstract save(states: InventoryState[], context: TransactionContext): Promise<void>;
+  abstract deleteEmptyContainer(ownerId: string, inventoryId: string, context: TransactionContext): Promise<boolean>;
   abstract saveGroundItem(id: string, item: ItemInstance, expiresAt: number, context: TransactionContext): Promise<void>;
   abstract takeGroundItem(ownerId: string, id: string, now: number, context: TransactionContext): Promise<ItemInstance | undefined>;
   abstract deleteExpiredGroundItems(ownerId: string, now: number, context: TransactionContext): Promise<void>;

@@ -14,6 +14,7 @@ namespace ElementalTactics
         private readonly Transform root;
         private readonly float scale;
         private readonly Dictionary<Collider, BaseFeature> features = new();
+        private readonly Dictionary<Collider, Collider> treeTargets = new();
         private readonly Dictionary<string, int> featureHealth = new();
         private readonly Dictionary<string, DropModel> drops = new();
         private readonly Dictionary<Collider, DropModel> dropTargets = new();
@@ -25,6 +26,7 @@ namespace ElementalTactics
         {
             public Collider Target { get; }
             public Transform Visual { get; }
+            public Transform Root => Visual.parent;
             public BaseDrop Drop { get; set; }
             public double LandAt { get; set; }
 
@@ -49,7 +51,11 @@ namespace ElementalTactics
                 collision.size = Vector3.one;
                 switch (feature.kind)
                 {
-                    case "tree": Oak(model.transform); break;
+                    case "tree":
+                        Oak(model.transform);
+                        foreach (var part in model.GetComponentsInChildren<MeshFilter>())
+                            treeTargets.Add(SelectableBox(part.gameObject, part.sharedMesh.bounds), collision);
+                        break;
                     case "stone": Stone(model.transform); break;
                     case "water":
                         collision.isTrigger = true;
@@ -85,7 +91,7 @@ namespace ElementalTactics
                     drops.Add(drop.id, model);
                     dropTargets.Add(model.Target, model);
                 }
-                model.Target.transform.localPosition = (Vector3)drop.position.Vector * scale;
+                model.Root.localPosition = (Vector3)drop.position.Vector * scale;
                 model.Drop = drop;
             }
             removedDrops.Clear();
@@ -98,6 +104,7 @@ namespace ElementalTactics
         public void UpdateDrops(long now)
         {
             var time = Time.unscaledTimeAsDouble;
+            var moved = false;
             removedDrops.Clear();
             foreach (var model in drops.Values)
             {
@@ -107,25 +114,50 @@ namespace ElementalTactics
                     var remaining = Mathf.Clamp01((float)((model.LandAt - time) / FallSeconds));
                     var fallen = 1f - remaining;
                     model.Visual.localPosition = Vector3.up * (.94f * (1f - fallen * fallen));
+                    moved = true;
                     if (remaining <= 0f) model.LandAt = 0f;
                 }
             }
             foreach (var id in removedDrops) RemoveDrop(id);
+            if (moved) Physics.SyncTransforms();
         }
 
-        public bool FeatureAt(Collider collision, out BaseFeature feature) => features.TryGetValue(collision, out feature);
-        public bool DropAt(Collider collision, out BaseDrop drop)
+        public bool Occupies(Vector3Int cell)
         {
-            drop = dropTargets.TryGetValue(collision, out var model) ? model.Drop : null;
+            if (HasFeature(cell)) return true;
+            foreach (var model in drops.Values)
+                if (model.Drop.position.Vector == cell) return true;
+            return false;
+        }
+
+        public bool HasFeature(Vector3Int cell)
+        {
+            foreach (var entry in features)
+                if (entry.Key.gameObject.activeSelf && entry.Value.position.Vector == cell) return true;
+            return false;
+        }
+
+        public bool FeatureAt(Collider collision, out BaseFeature feature, out Transform model)
+        {
+            if (treeTargets.TryGetValue(collision, out var trunk)) collision = trunk;
+            model = collision.transform;
+            return features.TryGetValue(collision, out feature);
+        }
+
+        public bool DropAt(Collider collision, out BaseDrop drop, out Transform visual)
+        {
+            dropTargets.TryGetValue(collision, out var model);
+            drop = model?.Drop;
+            visual = model?.Visual;
             return drop != null;
         }
 
         private void RemoveDrop(string id)
         {
-            var collision = drops[id].Target;
-            collision.gameObject.SetActive(false);
-            Object.Destroy(collision.gameObject);
-            dropTargets.Remove(collision);
+            var model = drops[id];
+            model.Root.gameObject.SetActive(false);
+            Object.Destroy(model.Root.gameObject);
+            dropTargets.Remove(model.Target);
             drops.Remove(id);
         }
 
@@ -150,11 +182,17 @@ namespace ElementalTactics
             BaseVisuals.Part("Блик", visual.transform, visuals.Rock,
                 visuals.Paint("drop-glint", new Color(.96f, .74f, .36f)),
                 new Vector3(.5f, .53f, .5f), new Vector3(.13f, .21f, .13f), Quaternion.Euler(0f, 35f, 18f));
+            var collision = SelectableBox(visual, new Bounds(new Vector3(.5f, .34f, .5f), new Vector3(.82f, .65f, .82f)));
+            return new DropModel(collision, visual.transform, hasSnapshot ? Time.unscaledTimeAsDouble + FallSeconds : 0f);
+        }
+
+        private static BoxCollider SelectableBox(GameObject model, Bounds bounds)
+        {
             var collision = model.AddComponent<BoxCollider>();
             collision.isTrigger = true;
-            collision.center = new Vector3(.5f, .34f, .5f);
-            collision.size = new Vector3(.82f, .65f, .82f);
-            return new DropModel(collision, visual.transform, hasSnapshot ? Time.unscaledTimeAsDouble + FallSeconds : 0f);
+            collision.center = bounds.center;
+            collision.size = bounds.size;
+            return collision;
         }
 
         private void Oak(Transform model)

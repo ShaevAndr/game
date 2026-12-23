@@ -12,11 +12,15 @@ namespace ElementalTactics
         {
             public readonly string Name;
             public readonly string[][] Layers;
+            public readonly int Width;
+            public readonly int Height;
 
             public Blueprint(string name, params string[][] layers)
             {
                 Name = name;
                 Layers = layers;
+                Width = layers.SelectMany(layer => layer).Max(row => row.Length);
+                Height = layers.Max(layer => layer.Length);
             }
         }
 
@@ -29,6 +33,17 @@ namespace ElementalTactics
             new("Грядка с кладовой",
                 new[] { "KKK", "KCT", "K.K" },
                 new[] { "DDD", "D..", "D.D" }),
+            new("Входная арка",
+                new[] { "K.K" },
+                new[] { "D.D" },
+                new[] { "DDD" }),
+            new("Стена с окном",
+                new[] { "KKKKK" },
+                new[] { "KK.KK" },
+                new[] { "DDDDD" }),
+            new("Площадка",
+                new[] { "DDD", "DDD", "DDD" },
+                new[] { "K.K", "...", "K.K" }),
         };
 
         private static readonly IReadOnlyDictionary<char, string> Legend = new Dictionary<char, string>
@@ -56,7 +71,7 @@ namespace ElementalTactics
             {
                 var costs = string.Join(", ", option.ingredients.Select(cost =>
                     $"{ItemName(cost.itemId)} {BackpackQuantity(cost.itemId)}/{cost.quantity}"));
-                hud.Choice($"{option.name} · {costs}", () => SelectBuild(option), selected == option);
+                hud.BuildChoice(option.kind, $"{option.name} · {costs}", () => SelectBuild(option), selected == option);
             }
         }
 
@@ -64,10 +79,10 @@ namespace ElementalTactics
         {
             activePlan = plan;
             activeLayer = layer;
-            hud.Menu(plan.Name, $"Вид сверху · слой {layer + 1} из {plan.Layers.Length}", hud.CloseMenu);
-            hud.BlueprintLayer(plan.Layers[layer]);
-            if (layer > 0) hud.Choice("Предыдущий слой", () => ShowPlan(plan, layer - 1));
-            if (layer + 1 < plan.Layers.Length) hud.Choice("Следующий слой", () => ShowPlan(plan, layer + 1), true);
+            hud.Menu(plan.Name, "Вид сверху", hud.CloseMenu);
+            hud.BlueprintLayers(plan.Layers.Length, layer, next => ShowPlan(plan, next));
+            hud.BlueprintLayer(plan.Layers, layer, plan.Width, plan.Height);
+            if (layer > 0) hud.Line("Приглушённые клетки показывают блоки на нижних слоях.");
             hud.Choice("Все чертежи и элементы", ShowBlueprints);
 
             var parts = plan.Layers.SelectMany(rows => rows.SelectMany(row => row))
@@ -76,11 +91,11 @@ namespace ElementalTactics
                     Option: config.builds.FirstOrDefault(option => option.kind == Legend[group.Key])))
                 .Where(entry => entry.Option != null).ToArray();
 
-            hud.Line("Легенда · пустые клетки оставьте свободными");
+            hud.Line("Элементы чертежа");
             foreach (var part in parts)
             {
                 var entry = part.Option;
-                hud.Choice($"{part.Symbol} · {entry.name} × {part.Count} · взять", () => SelectBuild(entry));
+                hud.BuildChoice(entry.kind, $"{entry.name} × {part.Count} · взять", () => SelectBuild(entry));
             }
             var costs = parts.SelectMany(part => part.Option.ingredients.Select(cost => (cost.itemId, Amount: cost.quantity * part.Count)))
                 .GroupBy(cost => cost.itemId)

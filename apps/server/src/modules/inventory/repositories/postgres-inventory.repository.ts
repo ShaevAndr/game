@@ -66,6 +66,15 @@ export class PostgresInventoryRepository extends InventoryRepository {
     }
   }
 
+  async deleteEmptyContainer(ownerId: string, inventoryId: string, context: TransactionContext) {
+    const row = await this.db.session(context).deleteFrom('inventories')
+      .where('id', '=', inventoryId).where('owner_id', '=', ownerId).where('is_primary', '=', false)
+      .where(({ not, exists, selectFrom }) => not(exists(selectFrom('item_instances').select('id')
+        .whereRef('item_instances.inventory_id', '=', 'inventories.id'))))
+      .returning('id').executeTakeFirst();
+    return row !== undefined;
+  }
+
   async saveGroundItem(id: string, item: ItemInstance, expiresAt: number, context: TransactionContext) {
     await this.db.session(context).insertInto('inventory_ground_items')
       .values({ id, owner_id: item.ownerId, item: JSON.stringify(item), expires_at: new Date(expiresAt) }).execute();

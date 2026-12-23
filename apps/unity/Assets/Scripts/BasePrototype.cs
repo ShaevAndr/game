@@ -129,6 +129,7 @@ namespace ElementalTactics
 
         private void ShowMap(string error = "")
         {
+            ReleaseMouse();
             busy = false;
             if (world != null)
             {
@@ -166,7 +167,8 @@ namespace ElementalTactics
             var scene = new Reply<SceneConfig>();
             yield return api.Send(BasePath + "/scene", null, scene);
             if (scene.Data?.plot == null || scene.Data.movement == null || scene.Data.plot.blockSizeMeters <= 0f ||
-                scene.Data.builds == null || scene.Data.builds.Length == 0)
+                scene.Data.builds == null || scene.Data.builds.Length == 0 || scene.Data.terrain?.materials == null ||
+                scene.Data.terrain.layers == null || scene.Data.terrain.cells == null)
             {
                 ShowMap(scene.Error ?? "От сервера не получены настройки участка.");
                 yield break;
@@ -182,16 +184,19 @@ namespace ElementalTactics
 
             config = scene.Data;
             selected = null;
+            touchAim = Application.isMobilePlatform || (Input.touchSupported && !Input.mousePresent);
+            lastCursor = Input.mousePosition;
             heldItemId = PlayerPrefs.GetString(HeldKey, "");
             inventory = null;
-            notice = "Потяните по сцене, чтобы повернуть камеру.";
+            notice = touchAim ? "Потяните по сцене, чтобы повернуть камеру."
+                : "Tab · режим мыши   ·   Удерживайте ПКМ для поворота камеры";
             pending = ReadPending();
             world = new GameObject("Личная база").AddComponent<BaseWorld>();
             world.Open(config);
             UpdateSnapshot(state.Data);
             hud.CloseMenu();
             hud.ShowControls(ChooseBuild, () => OpenInventory(""), () => StartCoroutine(Refresh()), LeaveBase,
-                Place, Interact, () => jump = true, Retry);
+                Place, Interact, () => jump = true, Retry, ToggleMouseMode);
             yield return ReadInventory();
             busy = false;
             if (pending != null) notice = "Результат предыдущей операции ещё не подтверждён.";
@@ -212,108 +217,50 @@ namespace ElementalTactics
                 nextCropUpdate = Time.realtimeSinceStartupAsDouble + 1d;
                 world.UpdateHerbs(now);
             }
+            TrackPointer();
             hud.Status(notice, pending != null, busy);
-            if (Input.GetKeyDown(KeyCode.Escape) && hud.MenuOpen)
+            if (Input.GetKeyDown(KeyCode.Escape))
             {
-                CloseInventory();
+                if (hud.MenuOpen) CloseInventory();
+                ReleaseMouse();
                 return;
             }
-            if (hud.MenuOpen) return;
+            if (hud.MenuOpen || !Application.isFocused) return;
+            if (Input.GetKeyDown(KeyCode.Tab) && !touchAim)
+            {
+                ToggleMouseMode();
+                return;
+            }
+            if (Input.GetKeyDown(KeyCode.I))
+            {
+                OpenInventory("");
+                return;
+            }
 
             var keys = new Vector2((Input.GetKey(KeyCode.D) ? 1f : 0f) - (Input.GetKey(KeyCode.A) ? 1f : 0f),
                 (Input.GetKey(KeyCode.W) ? 1f : 0f) - (Input.GetKey(KeyCode.S) ? 1f : 0f));
-            world.Move(Vector2.ClampMagnitude(hud.Walk + keys, 1f), hud.Look(),
+            world.Move(Vector2.ClampMagnitude(hud.Walk + keys, 1f), CameraTurn(),
                 jump || Input.GetKeyDown(KeyCode.Space), Mathf.Min(Time.deltaTime, .05f));
             jump = false;
+            hud.Depth(world.DepthMeters);
 
             UpdateAim(now);
-
-            if (Input.GetKeyDown(KeyCode.E)) Interact();
-            if (Input.GetKeyDown(KeyCode.I)) OpenInventory("");
         }
 
-        private void Place()
+        private void LateUpdate()
         {
-            if (busy || pending != null || selected == null || !world.Aim(true, out var cell, out _)) return;
-            var action = new PlaceAction { type = "place", kind = selected.kind, position = new Cell(cell), player = world.Feet() };
-            StartCommand(action.Command(snapshot.revision), false);
+            if (world != null && hud.MenuOpen && (Captured || cameraDrag)) ReleaseMouse();
+            if (world != null && (busy || hud.MenuOpen)) world.ClearHighlight();
         }
 
-        private void Interact()
+        private void OnApplicationFocus(bool focused)
         {
-            if (busy) return;
-            if (world.AimDrop(out var drop))
-            {
-                if (pending == null)
-                {
-                    var pickup = new PickupAction { type = "pickup", dropId = drop.id, position = drop.position, player = world.Feet() };
-                    StartCommand(pickup.Command(snapshot.revision), false);
-                }
-                return;
-            }
-            if (world.AimFeature(out var feature))
-            {
-                var held = HeldItem;
-                if (pending == null && CanUseFeature(feature, held))
-                {
-                    var work = new HeldAction
-                    {
-                        type = feature.kind == "water" ? "fill" : "hit", instanceId = held.id,
-                        position = feature.position, player = world.Feet(),
-                    };
-                    StartCommand(work.Command(snapshot.revision), false);
-                }
-                return;
-            }
-            if (!world.Aim(false, out var cell, out var target)) return;
-            if (target.kind == "chest")
-            {
-                OpenInventory(target.inventoryId);
-                return;
-            }
-            if (pending != null) return;
-            var type = target.kind == "herb" ? "harvest" : "remove";
-            var action = new TargetAction { type = type, position = new Cell(cell), player = world.Feet() };
-            StartCommand(action.Command(snapshot.revision), false);
+            if (!focused && world != null) ReleaseMouse();
         }
 
-        private void UpdateAim(long now)
+        private void OnDestroy()
         {
-            var available = !busy && pending == null;
-            if (world.AimDrop(out var drop))
-            {
-                var remaining = Math.Max(0, Math.Ceiling((drop.expiresAt - now) / 1000d));
-                hud.UpdateAim($"{ItemName(drop.itemId)} × {drop.quantity} · {remaining:0} с", "", "Подобрать", false, available);
-                return;
-            }
-            if (world.AimFeature(out var feature))
-            {
-                var usable = CanUseFeature(feature, HeldItem);
-                if (feature.kind == "water")
-                {
-                    var water = usable ? feature.name : $"{feature.name} · нужна пустая фляга";
-                    hud.UpdateAim(water, "", "Наполнить", false, available && usable);
-                    return;
-                }
-                var hp = snapshot.features?.FirstOrDefault(entry => entry.id == feature.id)?.hp ?? feature.maxHp;
-                var name = usable ? feature.name : $"{feature.name} · нужен инструмент";
-                hud.UpdateAim($"{name} · {hp}/{feature.maxHp}", "", "Ударить", false, available && usable);
-                return;
-            }
-            var canPlace = selected != null && world.Aim(true, out _, out _);
-            var canUse = world.Aim(false, out _, out var target);
-            var verb = target?.kind == "chest" ? "Открыть" : target?.kind == "herb" ? "Собрать" : "Разобрать";
-            var label = target == null ? (canPlace ? selected.name : "") : BuildName(target.kind);
-            if (target?.kind == "herb" && target.readyAt > now)
-                label += $" · {Math.Ceiling((target.readyAt - now) / 1000d):0} с";
-            hud.UpdateAim(label, "Поставить", verb, available && canPlace, canUse && !busy && (available || target.kind == "chest"));
-        }
-
-        private bool CanUseFeature(BaseFeature feature, ItemStack held)
-        {
-            if (held == null) return false;
-            if (feature.kind == "water") return held.itemId == config.waterIngredientItemId;
-            return Definition(held.itemId)?.toolClassId is "axe" or "pickaxe";
+            if (world != null) ReleaseMouse();
         }
 
         private void StartCommand(string body, bool transfer, string itemInstanceId = null)

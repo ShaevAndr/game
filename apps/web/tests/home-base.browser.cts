@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { chromium } from 'playwright';
 import {
-  applyInventoryCommand, checkHomeBaseAction, createCharacter, homeBaseBuilds, homeBasePlot, seedContent,
-  type HomeBaseCommand, type HomeBaseState, type InventoryState,
+  applyInventoryCommand, checkHomeBaseAction, createCharacter, generateHomeBaseTerrain, hitHomeBaseStructure,
+  hitHomeBaseTerrain, homeBaseBuilds, homeBaseMinY, homeBasePlot, homeBaseTerrainReader, homeBaseView,
+  resolveWorldTool, seedContent,
+  type HomeBaseCommand, type HomeBaseState, type InventoryState, type VoxelPosition,
 } from '@game/core';
 
-test('3D base: local movement, placement, chest transfer and return', { timeout: 60000 }, async t => {
+test('3D base: movement, placement, digging, chest transfer and return', { timeout: 60000 }, async t => {
   const { preview } = await import('vite');
   const vite = await preview({ configFile: false, preview: { host: '127.0.0.1', port: 0 }, logLevel: 'error' });
   t.after(() => new Promise<void>(resolve => vite.httpServer.close(() => resolve())));
@@ -24,6 +26,7 @@ test('3D base: local movement, placement, chest transfer and return', { timeout:
 
   const account = { id: randomUUID(), name: 'Строитель', createdAt: new Date().toISOString() };
   const hero = { ...createCharacter(randomUUID(), 'Садовник', seedContent), accountId: account.id };
+  const terrain = generateHomeBaseTerrain(hero.id);
   const chestId = randomUUID();
   let state: HomeBaseState = { revision: 0, objects: [] };
   let inventory: InventoryState = { ownerId: hero.id, inventories: [
@@ -34,6 +37,8 @@ test('3D base: local movement, placement, chest transfer and return', { timeout:
   inventory.items = Object.entries(ids).map(([itemId, id]) => ({
     id, itemId, ownerId: hero.id, inventoryId: hero.id, quantity: 10, equippedSlot: null,
   }));
+  const pickId = randomUUID();
+  inventory.items.push({ id: pickId, itemId: 'mining-pick', ownerId: hero.id, inventoryId: hero.id, quantity: 1, equippedSlot: null });
   await page.addInitScript({ content: "window.__name = fn => fn; sessionStorage.setItem('game-session-token', 'base-fixture');" });
   await page.route('https://fonts.googleapis.com/**', route => route.abort());
   await page.route('**/api/v1/**', async route => {
@@ -58,11 +63,12 @@ test('3D base: local movement, placement, chest transfer and return', { timeout:
       inventory = transfer.states[0];
       return send(transfer.result, 201);
     }
-    if (path === `/characters/${hero.id}/home-base`) return send({ ...state, serverTime: clock });
+    if (path === `/characters/${hero.id}/home-base`) return send(homeBaseView(state, clock));
+    if (path === `/characters/${hero.id}/home-base/scene`) return send({ plot: homeBasePlot, terrain });
     if (path === `/characters/${hero.id}/home-base/actions`) {
       const command = body as HomeBaseCommand;
       assert.equal(command.expectedRevision, state.revision);
-      const object = checkHomeBaseAction(state, command.action, clock);
+      const object = checkHomeBaseAction(state, command.action, clock, terrain);
       const { action } = command;
       if (action.type === 'place') {
         for (const cost of homeBaseBuilds[action.kind].ingredients) inventory.items.find(item => item.itemId === cost.itemId)!.quantity -= cost.quantity;
@@ -73,9 +79,21 @@ test('3D base: local movement, placement, chest transfer and return', { timeout:
         } else if (kind === 'herb') {
           state.objects.push({ kind, position, readyAt: clock + 300000 });
         } else state.objects.push({ kind, position });
+      } else if (action.type === 'hit') {
+        assert.equal(action.instanceId, pickId);
+        const tool = resolveWorldTool(inventory, action.instanceId, seedContent.items);
+        const cell = homeBaseTerrainReader(terrain, state.terrainChanges)(action.position);
+        if (cell) {
+          const outcome = hitHomeBaseTerrain(cell, tool);
+          (state.terrainChanges ??= []).push({ position: action.position, hp: outcome.hp });
+        } else {
+          assert.ok(object && object.kind !== 'herb');
+          object.hp = hitHomeBaseStructure(object, tool).hp;
+        }
+        state.lastHitAt = clock;
       } else state.objects = state.objects.filter(entry => entry !== object);
       state.revision++;
-      return send({ ...state, serverTime: clock }, 201);
+      return send(homeBaseView(state, clock), 201);
     }
     return send({ message: 'Unexpected endpoint: ' + path }, 404);
   });
@@ -98,9 +116,10 @@ test('3D base: local movement, placement, chest transfer and return', { timeout:
   await frame.waitForFunction(() => !document.pointerLockElement);
 
   // Simulate aiming at exact voxels and let the host page submit the normal REST commands.
-  const sceneAction = (type: 'build' | 'use', x: number, y: number, z: number) => frame.evaluate(
+  const projected = ({ x, y, z }: VoxelPosition) => ({ x, y: y - homeBaseMinY, z });
+  const sceneAction = (type: 'build' | 'hit' | 'use', x: number, y: number, z: number, player = homeBasePlot.spawn) => frame.evaluate(
     ({ type, x, y, z, player }) => parent.postMessage({ channel: 'game-world', type, position: { x, y, z }, player }, location.origin),
-    { type, x, y, z, player: homeBasePlot.spawn },
+    { type, ...projected({ x, y, z }), player: projected(player) },
   );
   const build = async (label: RegExp, y: number, z: number) => {
     await page.getByRole('button', { name: label }).click();
@@ -109,9 +128,32 @@ test('3D base: local movement, placement, chest transfer and return', { timeout:
     assert.equal((await response).status(), 201);
   };
   await build(/Каменный блок/, 1, 17);
+  await page.getByLabel('Инструмент в руке').selectOption(pickId);
+  const hit = page.waitForResponse(response => response.url().endsWith('/home-base/actions'));
+  await sceneAction('hit', 18, 1, 17);
+  const hitResponse = await hit;
+  assert.equal(hitResponse.status(), 201);
+  assert.deepEqual((await hitResponse.json()).objects, [{ kind: 'masonry', position: { x: 18, y: 1, z: 17 }, hp: 30 }]);
   await build(/Деревянный блок/, 2, 17);
   await build(/Деревянный сундук/, 1, 16);
   await build(/Лекарственная трава/, 1, 18);
+
+  const dig = async (position: VoxelPosition, player: VoxelPosition) => {
+    clock += 250;
+    await page.getByLabel('Инструмент в руке').selectOption(pickId);
+    const response = page.waitForResponse(response => response.url().endsWith('/home-base/actions'));
+    await sceneAction('hit', position.x, position.y, position.z, player);
+    const hit = await response;
+    assert.equal(hit.status(), 201);
+    const { action } = hit.request().postDataJSON() as HomeBaseCommand;
+    assert.deepEqual(action.position, position);
+    assert.deepEqual(action.player, player);
+  };
+  for (const [x, z] of [[18, 14], [17, 14], [18, 13], [17, 13]]) {
+    await dig({ x, y: 0, z }, { x: 18, y: 1, z: 14 });
+  }
+  await dig({ x: 18, y: -1, z: 14 }, { x: 18, y: 0, z: 14 });
+  assert.deepEqual(state.terrainChanges?.at(-1), { position: { x: 18, y: -1, z: 14 }, hp: 2 });
   await page.locator('.home-base-tools button:not(:disabled)').first().waitFor();
   await sceneAction('use', 18, 1, 16);
   const dialog = page.getByRole('dialog', { name: 'Деревянный сундук' });
@@ -127,8 +169,8 @@ test('3D base: local movement, placement, chest transfer and return', { timeout:
   await canvas.waitFor();
   assert.equal(state.objects.length, 4);
   const restored = page.frames().find(entry => entry.url().endsWith('/world.html'))!;
-  await restored.evaluate(player => parent.postMessage({ channel: 'game-world', type: 'use',
-    position: { x: 18, y: 1, z: 16 }, player }, location.origin), homeBasePlot.spawn);
+  await restored.evaluate(({ position, player }) => parent.postMessage({ channel: 'game-world', type: 'use',
+    position, player }, location.origin), { position: projected({ x: 18, y: 1, z: 16 }), player: projected(homeBasePlot.spawn) });
   await dialog.locator('li').filter({ hasText: flint }).getByRole('button', { name: 'Забрать' }).waitFor();
   assert.equal(await page.getByText('3D-сцена недоступна').count(), 0);
   assert.deepEqual(errors, []);

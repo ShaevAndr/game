@@ -9,9 +9,35 @@ namespace ElementalTactics
         public PlacedObject Object { get; set; }
     }
 
+    internal readonly struct BaseAim
+    {
+        public readonly RaycastHit Hit;
+        public readonly PlacedObject Object;
+        public readonly BaseFeature Feature;
+        public readonly BaseDrop Drop;
+        public readonly TerrainMaterial Terrain;
+        public readonly Vector3Int TerrainCell;
+        public readonly Transform Model;
+        public readonly bool BuildSurface;
+
+        public BaseAim(RaycastHit hit, PlacedObject placed = null, BaseFeature feature = null,
+            BaseDrop drop = null, Transform model = null, bool buildSurface = false,
+            TerrainMaterial terrain = null, Vector3Int terrainCell = default)
+        {
+            Hit = hit;
+            Object = placed;
+            Feature = feature;
+            Drop = drop;
+            Terrain = terrain;
+            TerrainCell = terrainCell;
+            Model = model;
+            BuildSurface = buildSurface;
+        }
+    }
+
     internal sealed class BaseWorld : MonoBehaviour
     {
-        private const int TargetLayers = ~((1 << 2) | (1 << BaseResources.DropLayer));
+        private const int TargetLayers = Physics.DefaultRaycastLayers;
         private readonly Dictionary<Vector3Int, BaseVoxel> voxels = new();
         private readonly Dictionary<string, Material> materials = new();
         private readonly HashSet<Vector3Int> visibleCells = new();
@@ -21,10 +47,12 @@ namespace ElementalTactics
         private Camera view;
         private Material surface;
         private Material sky;
-        private Texture2D groundTiles;
+        private BaseTerrain terrain;
         private BaseVisuals visuals;
         private BaseResources resources;
         private BaseHeldItem held;
+        private BaseAimMarker aimMarker;
+        private Light diggingLight;
         private bool previousFog;
         private FogMode previousFogMode;
         private Color previousFogColor;
@@ -35,6 +63,7 @@ namespace ElementalTactics
         private float speedY;
 
         private float Scale => config.plot.blockSizeMeters;
+        public float DepthMeters => Mathf.Max(0f, config.plot.spawn.y * Scale - player.transform.position.y);
 
         public void Open(SceneConfig scene)
         {
@@ -42,12 +71,8 @@ namespace ElementalTactics
             surface = Resources.Load<Material>("BaseSurface");
             visuals = new BaseVisuals(Paint);
             var size = scene.plot.size.Vector;
-            var grass = Paint("ground", new Color(.46f, .56f, .32f));
-            groundTiles = MakeGroundTiles();
-            grass.mainTexture = groundTiles;
-            grass.mainTextureScale = new Vector2(size.x, size.z);
-            var ground = Cube("Участок", transform, new Vector3(size.x, 1, size.z) * (.5f * Scale),
-                new Vector3(size.x, 1, size.z) * Scale, grass);
+            terrain = new BaseTerrain(transform, scene, visuals);
+            aimMarker = new BaseAimMarker(transform, Scale);
             _ = new BaseLandscape(visuals, transform, new Vector2(size.x, size.z) * Scale, Scale);
             resources = new BaseResources(visuals, transform, Scale, scene.features);
             var light = new GameObject("Солнце", typeof(Light)).GetComponent<Light>();
@@ -77,18 +102,28 @@ namespace ElementalTactics
             view.transform.localRotation = Quaternion.Euler(pitch, 0f, 0f);
             view.nearClipPlane = .03f;
             view.farClipPlane = Mathf.Max(115f, size.z * Scale + 96f);
+            view.cullingMask &= ~(1 << BaseMenuPreviews.PreviewLayer);
             Atmosphere();
             held = new BaseHeldItem(view, visuals);
+            diggingLight = BaseVisuals.Group("Свет под землёй", avatar.transform, Vector3.up * (player.height * .8f))
+                .AddComponent<Light>();
+            diggingLight.type = LightType.Point;
+            diggingLight.range = 5f;
+            diggingLight.intensity = .85f;
+            diggingLight.color = new Color(1f, .88f, .72f);
+            diggingLight.enabled = false;
 
             // Edge colliders close the plot without obstructing the view.
+            var wallHeight = (size.y - scene.plot.minY) * Scale;
+            var wallCenter = (size.y + scene.plot.minY) * Scale * .5f;
             foreach (var side in new[] { -1, 1 })
             {
                 var x = (side < 0 ? 0f : size.x) * Scale + side * .25f;
                 var z = (side < 0 ? 0f : size.z) * Scale + side * .25f;
-                Edge(new Vector3(x, size.y * Scale * .5f, ground.transform.position.z),
-                    new Vector3(.5f, size.y * Scale, size.z * Scale + 1f));
-                Edge(new Vector3(ground.transform.position.x, size.y * Scale * .5f, z),
-                    new Vector3(size.x * Scale + 1f, size.y * Scale, .5f));
+                Edge(new Vector3(x, wallCenter, size.z * Scale * .5f),
+                    new Vector3(.5f, wallHeight, size.z * Scale + 1f));
+                Edge(new Vector3(size.x * Scale * .5f, wallCenter, z),
+                    new Vector3(size.x * Scale + 1f, wallHeight, .5f));
             }
         }
 
@@ -142,6 +177,7 @@ namespace ElementalTactics
             var walking = player.transform.TransformDirection(new Vector3(movement.x, 0f, movement.y));
             var hit = player.Move((walking * config.movement.speedMeters + Vector3.up * speedY) * dt);
             if ((hit & CollisionFlags.Above) != 0) speedY = Mathf.Min(0f, speedY);
+            diggingLight.enabled = view.transform.position.y < Scale;
         }
 
         public Point Feet()
@@ -152,61 +188,97 @@ namespace ElementalTactics
             return new Point(p);
         }
 
-        public bool Aim(bool placement, out Vector3Int cell, out PlacedObject target)
+        public BaseAim Aim(Vector2? cursor)
+        {
+            var direction = cursor.HasValue
+                ? view.ScreenPointToRay(cursor.Value).direction : view.transform.forward;
+            if (!Physics.Raycast(view.transform.position, direction, out var hit,
+                config.movement.reachMeters, TargetLayers, QueryTriggerInteraction.Collide)) return default;
+
+            if (resources.DropAt(hit.collider, out var drop, out var dropModel))
+                return new BaseAim(hit, drop: drop, model: dropModel);
+            if (resources.FeatureAt(hit.collider, out var feature, out var featureModel))
+                return new BaseAim(hit, feature: feature, model: featureModel);
+            if (terrain.HitCell(hit, out var terrainCell))
+            {
+                var block = terrain.At(terrainCell);
+                return new BaseAim(hit, buildSurface: block.kind != "treasure", terrain: block, terrainCell: terrainCell);
+            }
+            var voxel = hit.collider.GetComponentInParent<BaseVoxel>();
+            return new BaseAim(hit, placed: voxel?.Object, model: voxel?.transform, buildSurface: IsBuilding(voxel));
+        }
+
+        public bool CanPlace(BaseAim aim, string kind, out Vector3Int cell)
         {
             cell = default;
-            target = null;
-            if (!PlotHit(ViewRay(), out var hit) || resources.FeatureAt(hit.collider, out _))
-                return false;
-            target = hit.collider.GetComponentInParent<BaseVoxel>()?.Object;
-            if (!placement && target != null)
-            {
-                cell = target.position.Vector;
-                return true;
-            }
-            if (!placement) return false;
-
-            if (target != null)
-            {
-                // Chest and herb meshes occupy part of their voxel.
-                cell = target.position.Vector + Vector3Int.RoundToInt(hit.normal);
-            }
-            else
-            {
-                cell = Vector3Int.FloorToInt((hit.point + hit.normal * .001f) / Scale);
-            }
+            if (!aim.BuildSurface) return false;
+            var normal = Vector3Int.RoundToInt(aim.Hit.normal);
+            cell = (aim.Object != null ? aim.Object.position.Vector : aim.TerrainCell) + normal;
             var size = config.plot.size.Vector;
-            return cell.x >= 0 && cell.y > 0 && cell.z >= 0 &&
-                cell.x < size.x && cell.y < size.y && cell.z < size.z;
+            if (cell.x < 0 || cell.y < config.plot.minY || cell.z < 0 || cell.x >= size.x || cell.y >= size.y || cell.z >= size.z
+                || terrain.At(cell) != null || voxels.ContainsKey(cell) || resources.Occupies(cell)) return false;
+
+            if (cell.y >= 0 && cell.y <= 4 && Entrance(cell)) return false;
+            var below = cell + Vector3Int.down;
+            var foundation = terrain.At(below);
+            if (kind == "herb") return cell.y == 1 && foundation?.kind == "grass";
+            if (kind == "chest" && (foundation == null || foundation.kind == "treasure")
+                && !IsBuilding(voxels.GetValueOrDefault(below))) return false;
+
+            var feet = Feet().Vector * Scale;
+            var height = config.movement.heightMeters;
+            var width = config.movement.widthMeters;
+            var body = new Bounds(feet + Vector3.up * (height * .5f), new Vector3(width, height, width));
+            var destination = new Bounds(((Vector3)cell + Vector3.one * .5f) * Scale, Vector3.one * (Scale - .0001f));
+            return !body.Intersects(destination);
         }
 
+        public bool IsChestSupport(PlacedObject target) =>
+            voxels.GetValueOrDefault(target.position.Vector + Vector3Int.up)?.Object.kind == "chest";
+
+        public int TerrainHp(BaseAim aim) => terrain.Hp(aim.TerrainCell, aim.Terrain);
+
+        public string TerrainProtection(BaseAim aim)
+        {
+            if (aim.Terrain.kind == "bedrock") return "неразрушимо";
+            var cell = aim.TerrainCell;
+            if (cell.y == 0 && Entrance(cell)) return "защищённый вход";
+            var above = cell + Vector3Int.up;
+            if (voxels.GetValueOrDefault(above)?.Object.kind is "chest" or "herb" ||
+                resources.HasFeature(above) || terrain.At(above)?.kind == "treasure") return "служит опорой";
+            return "";
+        }
+
+        private bool Entrance(Vector3Int cell)
+        {
+            var spawn = config.plot.spawn.Vector;
+            return Mathf.Abs(cell.x + .5f - spawn.x) <= 1f && Mathf.Abs(cell.z + .5f - spawn.z) <= 1f;
+        }
+
+        public bool InReach(Cell cell)
+        {
+            var bounds = new Bounds(((Vector3)cell.Vector + Vector3.one * .5f) * Scale, Vector3.one * Scale);
+            var eye = Feet().Vector * Scale + Vector3.up * (config.movement.heightMeters * .9f);
+            return bounds.SqrDistance(eye) <= config.movement.reachMeters * config.movement.reachMeters;
+        }
+
+        private static bool IsBuilding(BaseVoxel voxel) => voxel?.Object.kind is "masonry" or "planks";
+
+        public void Highlight(BaseAim aim, bool placement, Vector3Int cell)
+        {
+            if (placement) aimMarker.Placement(cell, aim.Hit.normal);
+            else if (aim.Terrain != null) aimMarker.CellTarget(aim.TerrainCell);
+            else aimMarker.Target(aim.Model);
+        }
+
+        public void ClearHighlight() => aimMarker.Hide();
         public void SetHeld(string itemId, string kind, string toolClassId) => held.Set(itemId, kind, toolClassId);
-
-        public bool AimFeature(out BaseFeature feature)
-        {
-            feature = null;
-            return PlotHit(ViewRay(), out var hit) && resources.FeatureAt(hit.collider, out feature);
-        }
-
-        public bool AimDrop(out BaseDrop drop)
-        {
-            drop = null;
-            var ray = ViewRay();
-            if (!Physics.Raycast(ray, out var hit, config.movement.reachMeters,
-                1 << BaseResources.DropLayer, QueryTriggerInteraction.Collide)) return false;
-            if (Physics.Raycast(ray, hit.distance, TargetLayers, QueryTriggerInteraction.Ignore)) return false;
-            return resources.DropAt(hit.collider, out drop);
-        }
-
-        private Ray ViewRay() => new Ray(view.transform.position, view.transform.forward);
-
-        private bool PlotHit(Ray ray, out RaycastHit hit) =>
-            Physics.Raycast(ray, out hit, config.movement.reachMeters, TargetLayers, QueryTriggerInteraction.Collide);
 
         public void UpdateDrops(long now) => resources.UpdateDrops(now);
 
         public void Show(BaseSnapshot snapshot, long now)
         {
+            terrain.Show(snapshot.terrainChanges);
             visibleCells.Clear();
             foreach (var entry in snapshot.objects)
             {
@@ -313,24 +385,6 @@ namespace ElementalTactics
             return material;
         }
 
-        private static Texture2D MakeGroundTiles()
-        {
-            const int pixels = 32;
-            var tile = new Texture2D(pixels, pixels, TextureFormat.RGBA32, true);
-            var colors = new Color32[pixels * pixels];
-            for (var y = 0; y < pixels; y++)
-            for (var x = 0; x < pixels; x++)
-            {
-                var grain = (x * 13 + y * 31 + x * y * 7) % 17;
-                var value = (byte)(x == 0 || y == 0 ? 193 : 223 + grain);
-                colors[y * pixels + x] = new Color32(value, value, value, 255);
-            }
-            tile.wrapMode = TextureWrapMode.Repeat;
-            tile.SetPixels32(colors);
-            tile.Apply();
-            return tile;
-        }
-
         private static void Hide(BaseVoxel voxel)
         {
             voxel.gameObject.SetActive(false);
@@ -339,6 +393,8 @@ namespace ElementalTactics
 
         private void OnDestroy()
         {
+            aimMarker?.Dispose();
+            terrain?.Dispose();
             if (visuals != null)
             {
                 RenderSettings.fog = previousFog;
@@ -352,7 +408,6 @@ namespace ElementalTactics
             }
             foreach (var material in materials.Values) Destroy(material);
             if (sky != null) Destroy(sky);
-            if (groundTiles != null) Destroy(groundTiles);
         }
     }
 }

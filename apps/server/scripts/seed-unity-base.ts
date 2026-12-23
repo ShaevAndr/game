@@ -13,6 +13,13 @@ const materials = [
   { itemId: 'oak-wood', quantity: 16, operationId: 'ad000000-0000-4000-8000-000000000002' },
   { itemId: 'tree-resin', quantity: 3, operationId: 'ad000000-0000-4000-8000-000000000003' },
   { ...waterFillingRecipe.ingredients[0], operationId: 'ad000000-0000-4000-8000-000000000004' },
+  { itemId: 'flint', quantity: 52, operationId: 'ad000000-0000-4000-8000-000000000005' },
+  { itemId: 'oak-wood', quantity: 48, operationId: 'ad000000-0000-4000-8000-000000000006' },
+  { itemId: 'tree-resin', quantity: 3, operationId: 'ad000000-0000-4000-8000-000000000007' },
+  { itemId: 'healing-herb', quantity: 4, operationId: 'ad000000-0000-4000-8000-000000000008' },
+  { itemId: 'flint', quantity: 32, operationId: 'ad000000-0000-4000-8000-000000000009' },
+  { itemId: 'oak-wood', quantity: 32, operationId: 'ad000000-0000-4000-8000-000000000010' },
+  { itemId: 'tree-resin', quantity: 90, operationId: 'ad000000-0000-4000-8000-000000000011' },
 ];
 
 async function main() {

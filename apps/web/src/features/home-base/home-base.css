@@ -6,6 +6,7 @@
 .home-base-tools button { text-align: left; }
 .home-base-tools button[aria-pressed=true] { border-color: var(--accent); background: #394332; }
 .home-base-tools small { display: flex; flex-wrap: wrap; gap: 3px 8px; margin-top: 5px; font-size: 10px; }
+.home-base-tools label { display: block; margin-bottom: 6px; font-size: 13px; font-weight: bold; }
 .home-base-missing { color: #edac97; }
 .home-base-controls { color: var(--muted); font-size: 12px; }
 .home-base-storage { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }

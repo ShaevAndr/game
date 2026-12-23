@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { HomeBaseAction, HomeBaseCommand, HomeBaseView } from '@game/core';
 import { ApiError } from '../../../shared/api/http';
 import { operationId } from '../../../shared/api/operation-id';
-import { homeBaseApi } from '../api/home-base.api';
+import { homeBaseApi, type HomeBaseScene } from '../api/home-base.api';
 
 export function useHomeBase(characterId: string, onError: (message: string) => void, refreshInventory: () => Promise<void>) {
+  const [scene, setScene] = useState<HomeBaseScene | null>(null);
   const [view, setView] = useState<HomeBaseView | null>(null);
   const [clock, setClock] = useState({ serverTime: 0, receivedAt: 0 });
   const [busy, setBusy] = useState(false);
@@ -20,7 +21,12 @@ export function useHomeBase(characterId: string, onError: (message: string) => v
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoadError(false);
-    try { update(await homeBaseApi.get(characterId, signal)); }
+    try {
+      const [layout, snapshot] = await Promise.all([homeBaseApi.scene(characterId, signal), homeBaseApi.get(characterId, signal)]);
+      if (signal?.aborted) return;
+      setScene(layout);
+      update(snapshot);
+    }
     catch (error) {
       if (!signal?.aborted) { setLoadError(true); onError((error as Error).message); }
     }
@@ -48,7 +54,7 @@ export function useHomeBase(characterId: string, onError: (message: string) => v
       if (error instanceof ApiError && error.status < 500) {
         pending.current = null;
         setUnconfirmed(false);
-        if (error.status === 409) await Promise.allSettled([load(), refreshInventory()]);
+        if (error.status === 409) await Promise.allSettled([homeBaseApi.get(characterId).then(update), refreshInventory()]);
       } else {
         pending.current = command;
         setUnconfirmed(true);
@@ -60,5 +66,5 @@ export function useHomeBase(characterId: string, onError: (message: string) => v
     }
   }
 
-  return { view, clock, load, loadError, busy, unconfirmed, execute };
+  return { scene, view, clock, load, loadError, busy, unconfirmed, execute };
 }
