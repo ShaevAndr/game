@@ -1,0 +1,102 @@
+{
+  "items": [
+    {"id":"digging-shovel","name":"Землекопная лопата","kind":"tool","icon":"♠","stackLimit":1,"toolClassId":"shovel","powerMultiplier":1,"description":"Для грунта, дёрна и снега."},
+    {"id":"trail-sword","name":"Походный меч","kind":"weapon","icon":"⚔","stackLimit":1,"toolClassId":"blade","powerMultiplier":1,"description":"Срезает высокую траву и камыш."},
+    {"id":"seasonal-stone","name":"Каменная порода","kind":"world-object","icon":"◼","stackLimit":1,"worldObject":{
+      "color":"#81858a","maxHp":100,"allowedToolClassIds":["pickaxe"],"groupIds":["terrain"],"generation":{"role":"rock","seasons":["summer","winter"]},
+      "drops":[{"itemId":"stone-piece","min":1,"max":3,"chanceBps":10000},{"itemId":"gold-ore","min":1,"max":1,"chanceBps":100},{"itemId":"moon-stone","min":1,"max":1,"chanceBps":50}]
+    }},
+    {"id":"seasonal-soil","name":"Грунт","kind":"world-object","icon":"◼","stackLimit":1,"worldObject":{
+      "color":"#79533a","maxHp":100,"allowedToolClassIds":["pickaxe","shovel"],"groupIds":["terrain"],"generation":{"role":"subsoil","seasons":["summer","winter"]},
+      "drops":[{"itemId":"soil-material","min":1,"max":2,"chanceBps":10000},{"itemId":"buried-chest","min":1,"max":1,"chanceBps":30},{"itemId":"ember-scroll","min":1,"max":1,"chanceBps":70}]
+    }},
+    {"id":"seasonal-grass","name":"Дёрн","kind":"world-object","icon":"◼","stackLimit":1,"worldObject":{
+      "color":"#598345","maxHp":100,"allowedToolClassIds":["pickaxe","shovel"],"groupIds":["terrain"],"generation":{"role":"surface","seasons":["summer"]},
+      "drops":[{"itemId":"soil-material","min":1,"max":2,"chanceBps":10000},{"itemId":"buried-chest","min":1,"max":1,"chanceBps":30},{"itemId":"ember-scroll","min":1,"max":1,"chanceBps":70}]
+    }},
+    {"id":"snowy-grass","name":"Заснеженный дёрн","kind":"world-object","icon":"◼","stackLimit":1,"worldObject":{
+      "color":"#dce7ec","maxHp":100,"allowedToolClassIds":["pickaxe","shovel"],"groupIds":["terrain"],"generation":{"role":"surface","seasons":["winter"]},
+      "drops":[{"itemId":"soil-material","min":1,"max":2,"chanceBps":10000},{"itemId":"buried-chest","min":1,"max":1,"chanceBps":30},{"itemId":"ember-scroll","min":1,"max":1,"chanceBps":70}]
+    }},
+    {"id":"stream-water","name":"Вода ручья","kind":"world-object","icon":"≈","stackLimit":1,"worldObject":{
+      "color":"#3b93ad","maxHp":40,"allowedToolClassIds":["shovel"],"groupIds":["stream"],"generation":{"role":"stream","seasons":["summer"]},"passable":true,"liquid":true,"drops":[]
+    }},
+    {"id":"stream-ice","name":"Лёд ручья","kind":"world-object","icon":"◇","stackLimit":1,"worldObject":{
+      "color":"#9cc9df","maxHp":45,"allowedToolClassIds":["pickaxe"],"groupIds":["stream"],"generation":{"role":"stream","seasons":["winter"]},"drops":[]
+    }},
+    {"id":"reeds","name":"Камыш","kind":"world-object","icon":"♧","stackLimit":1,"worldObject":{
+      "color":"#8d8743","maxHp":20,"allowedToolClassIds":["axe","blade"],"groupIds":["vegetation"],"generation":{"role":"reeds","seasons":["summer"]},"passable":true,"drops":[]
+    }},
+    {"id":"frozen-reeds","name":"Камыш в инее","kind":"world-object","icon":"♧","stackLimit":1,"worldObject":{
+      "color":"#a3aaa0","maxHp":20,"allowedToolClassIds":["axe","blade"],"groupIds":["vegetation"],"generation":{"role":"reeds","seasons":["winter"]},"passable":true,"drops":[]
+    }},
+    {"id":"tall-grass","name":"Высокая трава","kind":"world-object","icon":"♧","stackLimit":1,"worldObject":{
+      "color":"#779c47","maxHp":15,"allowedToolClassIds":["axe","blade"],"groupIds":["vegetation"],"generation":{"role":"ground-cover","seasons":["summer"]},"passable":true,"drops":[]
+    }},
+    {"id":"frosted-grass","name":"Трава в инее","kind":"world-object","icon":"♧","stackLimit":1,"worldObject":{
+      "color":"#a5b7a5","maxHp":15,"allowedToolClassIds":["axe","blade"],"groupIds":["vegetation"],"generation":{"role":"ground-cover","seasons":["winter"]},"passable":true,"drops":[]
+    }},
+    {"id":"seasonal-oak-trunk","name":"Дубовый ствол","kind":"world-object","icon":"◼","stackLimit":1,"worldObject":{
+      "color":"#775036","maxHp":100,"allowedToolClassIds":["axe"],"groupIds":["vegetation","trees"],"generation":{"role":"tree-trunk","seasons":["summer","winter"]},
+      "drops":[{"itemId":"oak-wood","min":2,"max":4,"chanceBps":10000},{"itemId":"tree-resin","min":1,"max":2,"chanceBps":2500}]
+    }},
+    {"id":"oak-leaves","name":"Дубовая листва","kind":"world-object","icon":"♧","stackLimit":1,"worldObject":{
+      "color":"#3e6c38","maxHp":25,"allowedToolClassIds":["axe"],"groupIds":["vegetation","trees"],"generation":{"role":"tree-canopy","seasons":["summer"]},"passable":true,"drops":[]
+    }},
+    {"id":"snowy-oak-leaves","name":"Заснеженная дубовая крона","kind":"world-object","icon":"♧","stackLimit":1,"worldObject":{
+      "color":"#a0b9b2","maxHp":25,"allowedToolClassIds":["axe"],"groupIds":["vegetation","trees"],"generation":{"role":"tree-canopy","seasons":["winter"]},"passable":true,"drops":[]
+    }},
+    {"id":"gold-vein","name":"Золотая жила","kind":"world-object","icon":"✦","stackLimit":1,"worldObject":{
+      "color":"#b68b38","maxHp":120,"allowedToolClassIds":["pickaxe"],"groupIds":["ore"],"generation":{"role":"gold-deposit","seasons":["summer","winter"]},
+      "drops":[{"itemId":"gold-ore","min":1,"max":2,"chanceBps":10000}]
+    }},
+    {"id":"moon-stone-vein","name":"Жила лунного камня","kind":"world-object","icon":"◆","stackLimit":1,"worldObject":{
+      "color":"#8177a7","maxHp":130,"allowedToolClassIds":["pickaxe"],"groupIds":["ore"],"generation":{"role":"moon-stone-deposit","seasons":["summer","winter"]},
+      "drops":[{"itemId":"moon-stone","min":1,"max":2,"chanceBps":10000}]
+    }},
+    {"id":"cave-chest","name":"Сундук в пещере","kind":"world-object","icon":"▣","stackLimit":1,"worldObject":{
+      "color":"#9e652f","maxHp":50,"allowedToolClassIds":["axe"],"groupIds":["treasure"],"generation":{"role":"chest","seasons":["summer","winter"]},
+      "drops":[{"itemId":"buried-chest","min":1,"max":1,"chanceBps":10000}]
+    }},
+    {"id":"cave-artifact","name":"Пещерный артефакт","kind":"world-object","icon":"✧","stackLimit":1,"worldObject":{
+      "color":"#d66e53","maxHp":50,"allowedToolClassIds":["pickaxe"],"groupIds":["treasure"],"generation":{"role":"artifact","seasons":["summer","winter"]},
+      "drops":[{"itemId":"ember-scroll","min":1,"max":1,"chanceBps":10000}]
+    }},
+    {"id":"seasonal-masonry","name":"Каменная кладка","kind":"world-object","icon":"▦","stackLimit":1,"worldObject":{
+      "color":"#9babb8","maxHp":150,"allowedToolClassIds":["pickaxe"],"groupIds":["building"],
+      "drops":[{"itemId":"stone-piece","min":10,"max":15,"chanceBps":10000}]
+    }},
+    {"id":"seasonal-timber-wall","name":"Деревянный блок","kind":"world-object","icon":"▥","stackLimit":1,"worldObject":{
+      "color":"#b48451","maxHp":80,"allowedToolClassIds":["axe"],"groupIds":["building"],
+      "drops":[{"itemId":"oak-wood","min":2,"max":3,"chanceBps":10000}]
+    }},
+    {"id":"dressed-granite","name":"Тёсаный гранит","kind":"world-object","icon":"▦","stackLimit":1,"worldObject":{
+      "color":"#a88a82","maxHp":125,"allowedToolClassIds":["pickaxe"],"groupIds":["processed-stone","granite"],
+      "drops":[{"itemId":"stone-piece","min":4,"max":6,"chanceBps":10000}]
+    }},
+    {"id":"dressed-basalt","name":"Тёсаный базальт","kind":"world-object","icon":"▦","stackLimit":1,"worldObject":{
+      "color":"#535660","maxHp":140,"allowedToolClassIds":["pickaxe"],"groupIds":["processed-stone","basalt"],
+      "drops":[{"itemId":"stone-piece","min":6,"max":9,"chanceBps":10000}]
+    }}
+  ],
+  "groups": [
+    {"id":"terrain","name":"Рельеф"},
+    {"id":"stream","name":"Ручей"},
+    {"id":"vegetation","name":"Растительность"},
+    {"id":"trees","name":"Деревья"},
+    {"id":"ore","name":"Рудные жилы"},
+    {"id":"treasure","name":"Находки"},
+    {"id":"building","name":"Строительные блоки"},
+    {"id":"processed-stone","name":"Обработанный камень"},
+    {"id":"granite","name":"Гранит"},
+    {"id":"basalt","name":"Базальт"}
+  ],
+  "recipes": [
+    {"id":"place-dressed-granite","name":"Тёсаный гранит","blockId":"dressed-granite","ingredients":[{"itemId":"stone-piece","quantity":12}]},
+    {"id":"place-dressed-basalt","name":"Тёсаный базальт","blockId":"dressed-basalt","ingredients":[{"itemId":"stone-piece","quantity":20},{"itemId":"tree-resin","quantity":1}]}
+  ],
+  "startingItems": [
+    {"itemId":"digging-shovel","quantity":1},
+    {"itemId":"trail-sword","quantity":1}
+  ]
+}

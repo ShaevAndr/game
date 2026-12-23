@@ -370,19 +370,19 @@ export class InventoryService {
     return tool;
   }
 
-  async backpackTool(ownerId: string, instanceId: string, now: number, content: Content, context: TransactionContext) {
-    const tool = await this.resolveBackpackTool(ownerId, instanceId, content, context, now);
+  async backpackTool(ownerId: string, instanceId: string, now: number, content: Content, context: TransactionContext, allowBlade = false) {
+    const tool = await this.resolveBackpackTool(ownerId, instanceId, content, context, now, allowBlade);
     if ((await this.reservations.forOwner(ownerId, context)).some(entry => entry.instanceId === instanceId)) {
       throw new ConflictException('Инструмент уже используется командой мира');
     }
     return tool;
   }
 
-  private async resolveBackpackTool(ownerId: string, instanceId: string, content: Content, context: TransactionContext, usedAt?: number) {
+  private async resolveBackpackTool(ownerId: string, instanceId: string, content: Content, context: TransactionContext, usedAt?: number, allowBlade = false) {
     const state = await this.state(ownerId, content, context);
     const character = await this.characters.get(ownerId, content, context, true);
     const power = Math.min(1000000, Math.max(1, Math.floor(character.attributes?.effective.strength ?? character.baseAttributes?.strength ?? 10)));
-    try { return resolveWorldTool(state, instanceId, content.items, power, usedAt ?? Date.now()); }
+    try { return resolveWorldTool(state, instanceId, content.items, power, usedAt ?? Date.now(), allowBlade); }
     catch (error) { throw new BadRequestException((error as Error).message); }
   }
   async releaseWorldTool(operationId: string, ownerId: string, context: TransactionContext) {

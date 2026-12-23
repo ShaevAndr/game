@@ -14,12 +14,15 @@ namespace ElementalTactics
     [Serializable] internal class Operation { public string operationId = Guid.NewGuid().ToString(); }
     [Serializable] internal sealed class SceneConfig
     {
+        public string season;
         public Plot plot;
         public Movement movement;
         public BuildOption[] builds;
+        public NamedRecord[] blockGroups;
         public BaseFeature[] features;
         public TerrainConfig terrain;
         public string waterIngredientItemId;
+        public bool IsSeasonal => season is "summer" or "winter";
     }
     [Serializable] internal sealed class Plot { public Cell size; public Point spawn; public float blockSizeMeters; public int minY; }
     [Serializable] internal sealed class TerrainConfig
@@ -33,9 +36,15 @@ namespace ElementalTactics
     [Serializable] internal sealed class TerrainChange { public Cell position; public int hp; }
     [Serializable] internal sealed class TerrainMaterial
     {
-        public string kind, name, color, preferredToolClassId;
+        public string kind, name, color, preferredToolClassId, model;
+        public string[] allowedToolClassIds, groupIds;
+        public TerrainGeneration generation;
         public int maxHp;
+        public bool passable, liquid;
+        public bool IsLiquid => liquid || kind == "water";
+        public bool IsPassable => passable || IsLiquid;
     }
+    [Serializable] internal sealed class TerrainGeneration { public string role; }
     [Serializable] internal sealed class Movement
     {
         public float widthMeters, heightMeters, speedMeters, jumpMeters, gravityMeters, stepMeters, reachMeters;
@@ -43,9 +52,13 @@ namespace ElementalTactics
 
     [Serializable] internal sealed class BuildOption
     {
-        public string kind, name, primaryIngredientItemId, preferredToolClassId;
+        public string kind, name, primaryIngredientItemId, preferredToolClassId, color;
+        public string[] groupIds, allowedToolClassIds;
         public int maxHp;
         public MaterialCost[] ingredients, salvage;
+        public Color? BlockColor => IsBlock(kind) && !string.IsNullOrEmpty(color) && ColorUtility.TryParseHtmlString(color, out var parsed)
+            ? parsed : (Color?)null;
+        public static bool IsBlock(string kind) => !string.IsNullOrEmpty(kind) && kind is not ("herb" or "chest");
     }
     [Serializable] internal sealed class MaterialCost { public string itemId; public int quantity; }
 
@@ -104,14 +117,16 @@ namespace ElementalTactics
         public Cell position;
         public Point player;
 
-        public string Command(long revision)
+        public string Command(long revision, string season)
         {
+            var seasonField = string.IsNullOrEmpty(season) ? "" : ",\"season\":\"" + season + "\"";
             return "{\"operationId\":\"" + Guid.NewGuid() + "\",\"expectedRevision\":" +
-                revision.ToString(CultureInfo.InvariantCulture) + ",\"action\":" + JsonUtility.ToJson(this) + "}";
+                revision.ToString(CultureInfo.InvariantCulture) + seasonField + ",\"action\":" + JsonUtility.ToJson(this) + "}";
         }
     }
 
-    [Serializable] internal sealed class PlaceAction : TargetAction { public string kind; }
+    [Serializable] internal class PlaceAction : TargetAction { public string kind; }
+    [Serializable] internal sealed class FacePlaceAction : PlaceAction { public Cell source; }
     [Serializable] internal sealed class HeldAction : TargetAction { public string instanceId; }
     [Serializable] internal sealed class DropAction : TargetAction { public string instanceId; public int quantity; }
     [Serializable] internal sealed class PickupAction : TargetAction { public string dropId; }

@@ -473,7 +473,7 @@ namespace ElementalTactics
             return button;
         }
 
-        public void BuildChoice(string kind, string title, Action click, bool selected = false)
+        public void BuildChoice(BuildOption option, string title, Action click, bool selected = false)
         {
             var button = AddButton(list, title, click, selected ? Highlight : ButtonColor);
             var label = button.GetComponentInChildren<Text>();
@@ -481,7 +481,7 @@ namespace ElementalTactics
             label.alignment = TextAnchor.MiddleLeft;
             var picture = Rect("Модель", button.transform);
             Pin(picture, new Vector2(0f, .5f), new Vector2(0f, .5f), new Vector2(10f, -23f), new Vector2(56f, 23f));
-            PreviewImage(picture, Previews.Build(kind));
+            PreviewImage(picture, Previews.Build(option.kind, option.BlockColor));
         }
 
         private static void PreviewImage(RectTransform rect, Texture texture)

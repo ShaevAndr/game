@@ -51,3 +51,40 @@ test('isolated Mongo catalog and aggregate preserve item drops, receipts and rec
     await admin.db(database).dropDatabase(); await admin.close();
   }
 });
+
+test('summer and winter keep separate terrain and starter inventories after reopening MongoDB', async () => {
+  const { default: demo } = await import('./seasonal-catalog.json', { with: { type: 'json' } });
+  const { generateSeasonalWorld } = await import('./seasonal-world.mjs');
+  const database = `test_noa_${randomUUID().replaceAll('-', '')}`;
+  const url = process.env.NOA_MONGO_URL ?? 'mongodb://127.0.0.1:27017';
+  const client = await new MongoClient(url, { serverSelectionTimeoutMS: 5000 }).connect();
+  let store;
+  try {
+    store = await openStore({ database, url, demo });
+    const create = async season => {
+      const id = `seasonal-demo:${season}`;
+      const catalog = await store.catalog(id);
+      const view = generateSeasonalWorld(fixture, season, catalog);
+      return createProbe(view, { catalog, state: await store.load(id), requirePlacementFace: true });
+    };
+    const summer = await create('summer'), winter = await create('winter');
+    const material = probe => probe.snapshot().inventory.strong.find(row => row.itemId === 'stone-piece');
+    const summerStone = material(summer), winterStone = material(winter);
+    assert.ok(summerStone.quantity >= 40);
+    assert.equal(summerStone.quantity, winterStone.quantity);
+    assert.notEqual(summerStone.id, winterStone.id);
+    summer.execute({ type: 'drop', actor: 'strong', operationId: 'summer-drop', instanceId: summerStone.id, quantity: 3 });
+    await store.save(summer.exportState(), null, 'seasonal-demo:summer');
+    await store.save(winter.exportState(), null, 'seasonal-demo:winter');
+
+    await store.close();
+    store = await openStore({ database, url, demo });
+    assert.equal(material(await create('summer')).quantity, winterStone.quantity - 3);
+    assert.equal(material(await create('winter')).quantity, winterStone.quantity);
+    assert.equal(await store.load(), null);
+  } finally {
+    await store?.close();
+    await client.db(database).dropDatabase();
+    await client.close();
+  }
+});

@@ -1,5 +1,8 @@
 import { worldSeed } from '../world/random';
 import type { VoxelPosition } from '../world/types';
+import type { HomeBaseBlockDefinition, HomeBaseSeason } from './catalog';
+
+export { homeBaseTreasure } from './catalog';
 
 export const homeBaseMinY = -12;
 export const homeBasePlot = {
@@ -7,6 +10,24 @@ export const homeBasePlot = {
   minY: homeBaseMinY,
   spawn: { x: 16.5, y: 1, z: 16.5 },
   blockSizeMeters: .5,
+};
+
+export const seasonalHomeBaseSubdivision = 2;
+export const homeBaseSeasonalMacroPlot = {
+  ...homeBasePlot,
+  blockSizeMeters: 1.5,
+  spawn: { x: 22.5, y: 1, z: 6.5 },
+};
+
+function scalePosition({ x, y, z }: VoxelPosition, scale: number): VoxelPosition {
+  return { x: x * scale, y: y * scale, z: z * scale };
+}
+
+export const homeBaseSeasonalPlot = {
+  size: scalePosition(homeBaseSeasonalMacroPlot.size, seasonalHomeBaseSubdivision),
+  minY: homeBaseSeasonalMacroPlot.minY * seasonalHomeBaseSubdivision,
+  spawn: scalePosition(homeBaseSeasonalMacroPlot.spawn, seasonalHomeBaseSubdivision),
+  blockSizeMeters: homeBaseSeasonalMacroPlot.blockSizeMeters / seasonalHomeBaseSubdivision,
 };
 
 const materials = [
@@ -18,13 +39,16 @@ const materials = [
   { kind: 'treasure', name: 'Тайник с сокровищами', color: '#ac793d', maxHp: 0 },
 ] as const;
 
-export type HomeBaseTerrainMaterial = typeof materials[number];
-export type HomeBaseTerrainKind = HomeBaseTerrainMaterial['kind'] | 'air';
-type TerrainCell = { position: VoxelPosition; kind: HomeBaseTerrainKind };
+export type HomeBaseTerrainMaterial = Pick<HomeBaseBlockDefinition, 'kind' | 'name' | 'color' | 'maxHp'> &
+  Partial<Omit<HomeBaseBlockDefinition, 'kind' | 'name' | 'color' | 'maxHp'>> & { preferredToolClassId?: string };
+export type HomeBaseTerrainKind = string;
+export type HomeBaseTerrainCell = { position: VoxelPosition; kind: HomeBaseTerrainKind };
 export interface HomeBaseTerrainChange { position: VoxelPosition; hp: number }
 export interface HomeBaseTerrain {
+  season?: HomeBaseSeason;
+  subdivision?: typeof seasonalHomeBaseSubdivision;
   layers: { minY: number; maxY: number; kind: HomeBaseTerrainKind }[];
-  cells: TerrainCell[];
+  cells: HomeBaseTerrainCell[];
   materials: readonly HomeBaseTerrainMaterial[];
 }
 
@@ -76,7 +100,7 @@ export function generateHomeBaseTerrain(characterId: string): HomeBaseTerrain {
   const seed = worldSeed(0, characterId.toLowerCase());
   const ordered = sectors.map((sector, i) => ({ sector, order: worldSeed(seed, `sector:${i}`) }))
     .sort((a, b) => a.order - b.order).map(entry => entry.sector);
-  const cells = new Map<string, TerrainCell>();
+  const cells = new Map<string, HomeBaseTerrainCell>();
   const set: Stamp = (position, kind) => { cells.set(homeBaseTerrainKey(position), { position, kind }); };
   components.forEach(({ tag, stamp }, i) => {
     const variation: Variation = key => worldSeed(seed, `${tag}:${key}`);
@@ -85,32 +109,51 @@ export function generateHomeBaseTerrain(characterId: string): HomeBaseTerrain {
   return { layers, cells: [...cells.values()], materials };
 }
 
-export function homeBaseContains({ x, y, z }: VoxelPosition) {
-  const { size, minY } = homeBasePlot;
+export function homeBaseTerrainPlot(terrain: HomeBaseTerrain) {
+  if (!terrain.season) return homeBasePlot;
+  return terrain.subdivision === seasonalHomeBaseSubdivision ? homeBaseSeasonalPlot : homeBaseSeasonalMacroPlot;
+}
+
+export function homeBaseContains({ x, y, z }: VoxelPosition, { size, minY } = homeBasePlot) {
   return x >= 0 && x < size.x && y >= minY && y < size.y && z >= 0 && z < size.z;
 }
 
-export function homeBaseEntrance({ x, z }: VoxelPosition) {
-  const { spawn } = homeBasePlot;
-  return Math.abs(x + .5 - spawn.x) <= 1 && Math.abs(z + .5 - spawn.z) <= 1;
+export function homeBaseEntrance({ x, z }: VoxelPosition, { spawn } = homeBasePlot, subdivision = 1) {
+  return Math.abs(x + .5 - spawn.x) < 1.5 * subdivision && Math.abs(z + .5 - spawn.z) < 1.5 * subdivision;
+}
+
+export function seasonalHomeBaseObjectPosition(position: VoxelPosition): VoxelPosition {
+  return scalePosition(position, seasonalHomeBaseSubdivision);
+}
+
+export function isSeasonalHomeBaseSingleton(material: HomeBaseTerrainMaterial | undefined) {
+  const role = material?.generation?.role;
+  return role === 'chest' || role === 'artifact' || role === 'reeds' || role === 'ground-cover';
 }
 
 export function homeBaseTerrainReader(terrain: HomeBaseTerrain, changes: readonly HomeBaseTerrainChange[] = []) {
+  const plot = homeBaseTerrainPlot(terrain);
   const cells = new Map(terrain.cells.map(cell => [homeBaseTerrainKey(cell.position), cell.kind]));
   const health = new Map(changes.map(cell => [homeBaseTerrainKey(cell.position), cell.hp]));
   const definitions = new Map(terrain.materials.map(material => [material.kind, material]));
   return (position: VoxelPosition) => {
-    if (position.y > 0 || !homeBaseContains(position)) return undefined;
+    if ((!terrain.season && position.y > 0) || !homeBaseContains(position, plot)) return undefined;
     const key = homeBaseTerrainKey(position);
     if (health.get(key) === 0) return undefined;
     const kind = cells.get(key) ?? terrain.layers.find(layer => position.y >= layer.minY && position.y <= layer.maxY)?.kind;
     if (!kind || kind === 'air') return undefined;
     const material = definitions.get(kind);
-    return material && { ...material, hp: health.get(key) ?? material.maxHp };
+    if (!material) return undefined;
+    const hp = health.get(key) ?? material.maxHp;
+    // Implicit layers and volumetric overrides share the same loot-bearing child.
+    if (terrain.subdivision === seasonalHomeBaseSubdivision && material.drops?.length &&
+        !isSeasonalHomeBaseSingleton(material) &&
+        (position.x % 2 !== 0 || position.y % 2 !== 0 || position.z % 2 !== 0)) {
+      return { ...material, hp, drops: [] };
+    }
+    return { ...material, hp };
   };
 }
-
-export const homeBaseTreasure = [{ itemId: 'opal-ore', quantity: 2 }, { itemId: 'quartz', quantity: 2 }];
 
 export function homeBaseTerrainLoot(kind: HomeBaseTerrainMaterial['kind']) {
   if (kind === 'opal') return [{ itemId: 'opal-ore', quantity: 1 }];

@@ -41,7 +41,7 @@ namespace ElementalTactics
         public Texture2D Item(string itemId, string kind, string toolClassId) =>
             Get(BaseItemModels.Key(itemId, kind, toolClassId));
 
-        public Texture2D Build(string kind) => Get(kind);
+        public Texture2D Build(string kind, Color? color = null) => Get(kind, color);
 
         public Texture2D BlueprintAtlas(out Dictionary<char, Rect> uvs)
         {
@@ -69,11 +69,12 @@ namespace ElementalTactics
             return blueprintAtlas;
         }
 
-        private Texture2D Get(string key)
+        private Texture2D Get(string kind, Color? color = null)
         {
+            var key = color.HasValue ? kind + ":" + ColorUtility.ToHtmlStringRGBA(color.Value) : kind;
             if (images.TryGetValue(key, out var cached)) return cached;
 
-            var item = models.Create(stage, key);
+            var item = models.Create(stage, kind, color);
             item.transform.localRotation = Quaternion.Euler(18f, -32f, -12f);
             var renderers = item.GetComponentsInChildren<Renderer>();
             var bounds = renderers[0].bounds;

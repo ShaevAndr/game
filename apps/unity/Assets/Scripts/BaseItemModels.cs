@@ -19,7 +19,10 @@ namespace ElementalTactics
             if (string.IsNullOrEmpty(itemId)) return null;
             if (toolClassId == "axe" || itemId.EndsWith("-axe", StringComparison.Ordinal)) return "axe";
             if (toolClassId == "pickaxe" || itemId == "mining-pick") return "pickaxe";
-            if (itemId.EndsWith("sword", StringComparison.Ordinal) || kind == "sword" || kind == "weapons") return "sword";
+            if (toolClassId == "shovel") return "shovel";
+            if (toolClassId == "sickle") return "sickle";
+            if (toolClassId == "blade" || itemId.EndsWith("sword", StringComparison.Ordinal) || kind == "sword" || kind == "weapons")
+                return "sword";
             if (kind is "equipment" or "armor") return "armor";
             if (kind is "scrolls" or "scroll") return "scroll";
             if (itemId == "clay-flask") return "clay-flask";
@@ -35,14 +38,39 @@ namespace ElementalTactics
             return "pouch";
         }
 
-        public GameObject Create(Transform parent, string key)
+        public GameObject Create(Transform parent, string key, Color? blockColor = null)
         {
             var item = BaseVisuals.Group("Модель " + key, parent, Vector3.zero);
             var root = item.transform;
+            if (blockColor is { } color)
+            {
+                var name = "build-" + key + "-" + ColorUtility.ToHtmlStringRGBA(color);
+                Block(root, visuals.Paint(name, color), visuals.Paint(name + "-edge", Color.Lerp(color, Color.white, .24f)));
+                return item;
+            }
             switch (key)
             {
                 case "axe": Axe(root); break;
                 case "pickaxe": Pickaxe(root); break;
+                case "shovel":
+                    Shaft(root, .23f);
+                    var scoop = visuals.Extrude("Штык лопаты", new[]
+                    {
+                        new Vector2(-.063f, .14f), new Vector2(.063f, .14f),
+                        new Vector2(.052f, .23f), new Vector2(0f, .27f), new Vector2(-.052f, .23f),
+                    }, .016f);
+                    Part("Штык", root, scoop, Iron, Vector3.zero, Vector3.one);
+                    break;
+                case "sickle":
+                    Shaft(root, .18f);
+                    var hook = visuals.Extrude("Лезвие серпа", new[]
+                    {
+                        new Vector2(-.02f, .09f), new Vector2(.01f, .1f), new Vector2(.005f, .174f),
+                        new Vector2(.05f, .206f), new Vector2(.109f, .184f), new Vector2(.078f, .233f),
+                        new Vector2(.028f, .251f), new Vector2(-.033f, .216f), new Vector2(-.052f, .156f),
+                    }, .012f);
+                    Part("Лезвие", root, hook, Iron, Vector3.zero, Vector3.one);
+                    break;
                 case "sword": Sword(root); break;
                 case "clay-flask": Flask(root, new Color(.65f, .34f, .21f)); break;
                 case "water-flask": Flask(root, new Color(.25f, .62f, .69f)); break;

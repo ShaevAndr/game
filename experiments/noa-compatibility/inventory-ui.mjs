@@ -9,7 +9,7 @@ export function createInventoryUI({ onSelect, onDrop, onRecipe, onClose }) {
   dialog.addEventListener('cancel', event => { event.preventDefault(); onClose(); });
   return {
     dialog,
-    render(snapshot, actor, selectedRecipe, busy) {
+    render(snapshot, actor, { building, selectedRecipe, busy, blueprints }) {
       const definitions = new Map(snapshot.catalog.items.map(item => [item.id, item])), items = snapshot.inventory[actor];
       document.querySelector('#inventory-count').textContent = `${items.length} / ${snapshot.capacity} мест`;
       list.replaceChildren(); recipes.replaceChildren();
@@ -23,7 +23,8 @@ export function createInventoryUI({ onSelect, onDrop, onRecipe, onClose }) {
         if (definition.description) card.append(element('p', definition.description, 'muted'));
         if (['tool', 'weapon'].includes(definition.kind)) {
           const selected = snapshot.selectedItems[actor] === instance.id;
-          const button = element('button', selected ? 'В руке ✓' : 'Взять в руку'); button.disabled = busy || selected;
+          const label = selected ? (building ? 'Перейти к предмету' : 'В руке ✓') : 'Взять в руку';
+          const button = element('button', label); button.disabled = busy || (selected && !building);
           button.dataset.action = 'select'; button.setAttribute('aria-pressed', String(selected)); button.onclick = () => onSelect(instance.id); card.append(button);
         }
         const controls = element('div', undefined, 'drop-controls'), label = element('label', 'Количество');
@@ -39,18 +40,16 @@ export function createInventoryUI({ onSelect, onDrop, onRecipe, onClose }) {
         };
         controls.append(label, drop); card.append(controls); list.append(card);
       }
-      for (const recipe of snapshot.catalog.recipes) {
+      for (const recipe of blueprints) {
         const card = element('article', undefined, 'recipe-card'); card.dataset.recipe = recipe.id;
         card.append(element('h3', recipe.name));
-        let available = true;
-        for (const row of recipe.ingredients) {
-          const have = items.filter(item => item.itemId === row.itemId).reduce((sum, item) => sum + item.quantity, 0);
-          const line = element('p', `${definitions.get(row.itemId).name}: ${have} / ${row.quantity}`, have >= row.quantity ? 'available' : 'missing');
-          card.append(line); available &&= have >= row.quantity;
+        if (recipe.groups) card.append(element('p', recipe.groups, 'muted'));
+        for (const { name, have, quantity } of recipe.materials) {
+          card.append(element('p', `${name} · ${have} / ${quantity}`, have >= quantity ? 'available' : 'missing'));
         }
-        const button = element('button', recipe.id === selectedRecipe ? 'Чертёж выбран ✓' : 'Выбрать чертёж');
-        button.disabled = busy || !available; button.onclick = () => onRecipe(recipe.id);
-        card.append(button, element('p', available ? 'Материалы спишутся только после установки блока через ПКМ.' : 'Собери недостающие материалы.', 'muted'));
+        const button = element('button', building && recipe.id === selectedRecipe ? 'Чертёж выбран ✓' : 'Выбрать чертёж');
+        button.disabled = busy || !recipe.available; button.onclick = () => onRecipe(recipe.id);
+        card.append(button, element('p', recipe.available ? 'Материалы спишутся только после установки блока через ПКМ.' : 'Собери недостающие материалы.', 'muted'));
         recipes.append(card);
       }
     },

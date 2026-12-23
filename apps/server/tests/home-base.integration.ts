@@ -10,9 +10,9 @@ import Redis from 'ioredis';
 import { homeBasePlot, type Account, type AccountLogin, type Character, type HomeBaseView, type InventoryView } from '@game/core';
 import { AppModule } from '../src/app.module';
 import { ValidationFilter } from '../src/shared/http/validation.filter';
-import { verifyHomeBase } from './helpers/home-base-infrastructure';
+import { verifyHomeBase, verifySeasonalHomeBase } from './helpers/home-base-infrastructure';
 
-test('base commands and inventories commit together and survive a server restart', { timeout: 90000 }, async () => {
+test('classic and seasonal base commands, scenes, and inventories survive a server restart', { timeout: 90000 }, async () => {
   const name = `game_home_base_${randomUUID().replaceAll('-', '')}`;
   const postgres = process.env.TEST_POSTGRES_URL ?? 'postgres://game:game@127.0.0.1:5432/game';
   const mongoUrl = process.env.TEST_MONGO_URL ?? 'mongodb://127.0.0.1:27017';
@@ -57,6 +57,8 @@ test('base commands and inventories commit together and survive a server restart
     const server = await start();
     const [owner, outsider] = await request<Account[]>('/accounts');
     authToken = (await request<AccountLogin>('/identity/session', { accountId: owner.id })).token;
+    const seasonalHero = await request<Character>('/characters', { name: 'Строитель сезонной базы' });
+    const verifySeasonalRestart = await verifySeasonalHomeBase(server, request, seasonalHero.id, mongo.db(name));
     const hero = await request<Character>('/characters', { name: 'Строитель базы' });
     const saved = await verifyHomeBase(server, request, hero.id, origin, authToken);
     const outsideToken = (await request<AccountLogin>('/identity/session', { accountId: outsider.id })).token;
@@ -74,6 +76,7 @@ test('base commands and inventories commit together and survive a server restart
       action: { type: 'pickup', dropId: ground.id, position: ground.position, player: homeBasePlot.spawn } });
     const restored = await request<InventoryView>(saved.invPath);
     assert.deepEqual(restored.items.find(item => item.id === saved.droppedItem.id), saved.droppedItem);
+    await verifySeasonalRestart();
   } finally {
     await app?.close();
     if (created) {

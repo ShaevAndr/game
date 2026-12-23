@@ -71,7 +71,13 @@ namespace ElementalTactics
             {
                 var costs = string.Join(", ", option.ingredients.Select(cost =>
                     $"{ItemName(cost.itemId)} {BackpackQuantity(cost.itemId)}/{cost.quantity}"));
-                hud.BuildChoice(option.kind, $"{option.name} · {costs}", () => SelectBuild(option), selected == option);
+                var title = $"{option.name} · {costs}";
+                if (option.groupIds is { Length: > 0 })
+                {
+                    var groups = option.groupIds.Select(id => config.blockGroups?.FirstOrDefault(group => group.id == id)?.name ?? id);
+                    title += "\n" + string.Join(" · ", groups);
+                }
+                hud.BuildChoice(option, title, () => SelectBuild(option), selected == option);
             }
         }
 
@@ -95,7 +101,7 @@ namespace ElementalTactics
             foreach (var part in parts)
             {
                 var entry = part.Option;
-                hud.BuildChoice(entry.kind, $"{entry.name} × {part.Count} · взять", () => SelectBuild(entry));
+                hud.BuildChoice(entry, $"{entry.name} × {part.Count} · взять", () => SelectBuild(entry));
             }
             var costs = parts.SelectMany(part => part.Option.ingredients.Select(cost => (cost.itemId, Amount: cost.quantity * part.Count)))
                 .GroupBy(cost => cost.itemId)

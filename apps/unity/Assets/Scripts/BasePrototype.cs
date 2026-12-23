@@ -16,6 +16,7 @@ namespace ElementalTactics
         private GameApi api;
         private NamedRecord hero;
         private MapView map;
+        private string season;
         private SceneConfig config;
         private BaseSnapshot snapshot;
         private InventoryView inventory;
@@ -30,7 +31,9 @@ namespace ElementalTactics
         private double nextCropUpdate;
 
         private string BasePath => "/characters/" + hero.id + "/home-base";
-        private string PendingKey => "base-prototype.pending:" + api.Origin + ":" + hero.id;
+        private string SeasonQuery => season == null ? "" : "?season=" + season;
+        private string PendingKey => "base-prototype.pending:" + api.Origin + ":" + hero.id +
+            (season == null ? "" : ":" + season);
         private string HeldKey => "base-prototype.held:" + api.Origin + ":" + hero.id;
         private long ServerTime => snapshot.serverTime + (long)((Time.realtimeSinceStartupAsDouble - receivedAt) * 1000d);
 
@@ -143,18 +146,22 @@ namespace ElementalTactics
             foreach (var location in map.locations.Where(location => location.kind == "base"))
             {
                 hud.Line(location.description);
-                hud.Choice("Отправиться · " + location.name, () => StartCoroutine(Enter(location)), true);
+                hud.Choice("Отправиться · " + location.name, () => StartCoroutine(Enter(location, null)), true);
+                hud.Choice("Отправиться · Летний участок", () => StartCoroutine(Enter(location, "summer")));
+                hud.Choice("Отправиться · Зимний участок", () => StartCoroutine(Enter(location, "winter")));
             }
             if (!map.locations.Any(location => location.kind == "base"))
                 hud.Line("На карте сервера нет личной базы.");
             hud.Choice("Подключение", () => ConnectionMenu());
         }
 
-        private IEnumerator Enter(MapLocation location)
+        private IEnumerator Enter(MapLocation location, string destinationSeason)
         {
             if (busy) yield break;
             busy = true;
-            hud.Menu(location.name, "Загрузка базы…");
+            season = destinationSeason;
+            var name = season switch { "summer" => "Летний участок", "winter" => "Зимний участок", _ => location.name };
+            hud.Menu(name, "Загрузка базы…");
             var entry = new Reply<MapEntry>();
             yield return api.Send(MapPath + "/locations/" + Uri.EscapeDataString(location.id) + "/enter",
                 JsonUtility.ToJson(new Operation()), entry);
@@ -165,7 +172,7 @@ namespace ElementalTactics
             }
 
             var scene = new Reply<SceneConfig>();
-            yield return api.Send(BasePath + "/scene", null, scene);
+            yield return api.Send(BasePath + "/scene" + SeasonQuery, null, scene);
             if (scene.Data?.plot == null || scene.Data.movement == null || scene.Data.plot.blockSizeMeters <= 0f ||
                 scene.Data.builds == null || scene.Data.builds.Length == 0 || scene.Data.terrain?.materials == null ||
                 scene.Data.terrain.layers == null || scene.Data.terrain.cells == null)
@@ -173,9 +180,14 @@ namespace ElementalTactics
                 ShowMap(scene.Error ?? "От сервера не получены настройки участка.");
                 yield break;
             }
+            if (season != null && scene.Data.season != season)
+            {
+                ShowMap("Сервер не открыл выбранный сезон.");
+                yield break;
+            }
 
             var state = new Reply<BaseSnapshot>();
-            yield return api.Send(BasePath, null, state);
+            yield return api.Send(BasePath + SeasonQuery, null, state);
             if (state.Data?.objects == null)
             {
                 ShowMap(state.Error ?? "От сервера не получено состояние участка.");
@@ -336,7 +348,7 @@ namespace ElementalTactics
         private IEnumerator ReadSnapshot()
         {
             var state = new Reply<BaseSnapshot>();
-            yield return api.Send(BasePath, null, state);
+            yield return api.Send(BasePath + SeasonQuery, null, state);
             if (state.Data?.objects != null) UpdateSnapshot(state.Data);
             else notice = state.Error ?? "От сервера не получено состояние участка.";
         }

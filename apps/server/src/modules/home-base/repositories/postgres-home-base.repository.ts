@@ -1,8 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { HomeBaseState } from '@game/core';
 import { Database } from '../../../infrastructure/database/database.service';
 import type { TransactionContext } from '../../../shared/application/unit-of-work';
-import { HomeBaseRepository } from '../ports/home-base.repository';
+import { HomeBaseRepository, type HomeBaseRecord } from '../ports/home-base.repository';
 
 @Injectable()
 export class PostgresHomeBaseRepository extends HomeBaseRepository {
@@ -21,7 +20,7 @@ export class PostgresHomeBaseRepository extends HomeBaseRepository {
     return row.data;
   }
 
-  async save(characterId: string, state: HomeBaseState, context: TransactionContext) {
+  async save(characterId: string, state: HomeBaseRecord, context: TransactionContext) {
     await this.database.session(context).updateTable('home_bases').set({ data: JSON.stringify(state) })
       .where('character_id', '=', characterId).execute();
   }

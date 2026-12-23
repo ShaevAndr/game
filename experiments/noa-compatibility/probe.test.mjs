@@ -156,3 +156,19 @@ test('construction preserves a clear entry point even after both actors walk awa
   assert.throws(() => f.command({ type: 'place', recipeId: 'place-masonry', position: spawn }), error('OCCUPIED'));
   assert.deepEqual(f.probe.exportState(), before);
 });
+
+test('seasonal placement requires a face and the placed block floats after its support is removed', () => {
+  const f = setup({ requirePlacementFace: true });
+  const position = { ...target, y: target.y + 1 };
+  const action = { type: 'place', position, recipeId: 'place-masonry' };
+  const before = f.probe.exportState();
+  assert.throws(() => f.command(action), error('PLACEMENT'));
+  assert.throws(() => f.command({ ...action, source: { ...target, x: target.x + 1 } }), error('PLACEMENT'));
+  assert.deepEqual(f.probe.exportState(), before);
+  f.command({ ...action, source: target });
+  f.mine();
+  const at = p => f.probe.snapshot().view.region.blocks.find(block => key(block.position) === key(p));
+  assert.equal(at(target), undefined);
+  assert.equal(at(position)?.blockId, 'masonry');
+  assert.equal(quantity(f.probe, 'stone-piece'), 40);
+});

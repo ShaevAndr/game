@@ -161,13 +161,35 @@ namespace ElementalTactics
             var inReach = world.InReach(new Cell(target.TerrainCell));
             if (block.kind == "treasure")
                 return new AimChoice(target, block.name, available && inReach ? AimAction.OpenTreasure : AimAction.None, "Открыть");
+            if (config.IsSeasonal && block.IsLiquid)
+            {
+                var hasFlask = HeldItem?.itemId == config.waterIngredientItemId;
+                var label = hasFlask ? block.name : block.name + " · нужна пустая фляга";
+                return new AimChoice(target, label, available && inReach && hasFlask ? AimAction.Fill : AimAction.None, "Наполнить");
+            }
             var protection = world.TerrainProtection(target);
             if (protection.Length > 0) return new AimChoice(target, block.name + " · " + protection);
             var name = $"{block.name} · {world.TerrainHp(target)}/{block.maxHp}";
-            var hasPickaxe = HeldItem is { } held && Definition(held.itemId)?.toolClassId == block.preferredToolClassId;
-            if (!hasPickaxe) return new AimChoice(target, name + " · нужна кирка");
+            var tool = HeldItem is { } held ? ToolClass(Definition(held.itemId)) : null;
+            if (config.IsSeasonal && block.allowedToolClassIds is { } allowed)
+            {
+                if (allowed.Length == 0 || block.maxHp <= 0) return new AimChoice(target, block.name);
+                if (!allowed.Contains(tool)) return new AimChoice(target, name + " · " + ToolHint(allowed));
+            }
+            else if (tool == null || tool != block.preferredToolClassId)
+                return new AimChoice(target, name + " · нужна кирка");
             return new AimChoice(target, name, available && inReach ? AimAction.Hit : AimAction.None, "Ударить");
         }
+
+        private static string ToolHint(string[] allowed) => "Подходит: " + string.Join(", ", allowed.Select(tool => tool switch
+        {
+            "axe" => "топор",
+            "pickaxe" => "кирка",
+            "shovel" => "лопата",
+            "sickle" => "серп",
+            "blade" => "клинок",
+            _ => tool,
+        }));
 
         private AimChoice ReadStructureAim(BaseAim target, bool available)
         {
@@ -175,7 +197,9 @@ namespace ElementalTactics
             var build = config.builds.FirstOrDefault(option => option.kind == placed.kind);
             var title = build?.name ?? placed.kind;
             if (build?.maxHp > 0) title += $" · {placed.hp}/{build.maxHp}";
-            var canHit = IsMiningTool(HeldItem);
+            var allowed = config.IsSeasonal ? build?.allowedToolClassIds : null;
+            var tool = HeldItem is { } held ? ToolClass(Definition(held.itemId)) : null;
+            var canHit = allowed != null ? allowed.Contains(tool) : IsMiningTool(HeldItem);
             if (placed.kind == "chest")
             {
                 var open = busy ? AimAction.None : AimAction.Open;
@@ -183,9 +207,10 @@ namespace ElementalTactics
                 if (filled) return new AimChoice(target, title + " · сначала освободите сундук", open, "Открыть");
                 if (!canHit) return new AimChoice(target, title, open, "Открыть");
             }
-            if (world.IsChestSupport(placed)) return new AimChoice(target, title + " · опора сундука");
+            if (!config.IsSeasonal && world.IsChestSupport(placed)) return new AimChoice(target, title + " · опора сундука");
             if (!canHit)
             {
+                if (allowed != null && allowed.Length > 0) return new AimChoice(target, title + " · " + ToolHint(allowed));
                 var required = build?.preferredToolClassId == "pickaxe" ? "нужна кирка" : "нужен топор";
                 return new AimChoice(target, title + " · " + required);
             }
@@ -195,6 +220,13 @@ namespace ElementalTactics
 
         private bool IsMiningTool(ItemStack item) => item != null
             && Definition(item.itemId)?.toolClassId is "axe" or "pickaxe";
+
+        private string ToolClass(ItemDefinition definition)
+        {
+            if (!string.IsNullOrEmpty(definition?.toolClassId)) return definition.toolClassId;
+            return config.IsSeasonal && definition?.groupId == "weapons" && definition.equipSlot == "main-hand"
+                ? "blade" : null;
+        }
 
         private bool CanUseFeature(BaseFeature feature, ItemStack held)
         {
@@ -238,17 +270,29 @@ namespace ElementalTactics
 
             TargetAction command = action switch
             {
-                AimAction.Place => new PlaceAction { type = "place", kind = selected.kind, position = new Cell(choice.PlacementCell) },
+                AimAction.Place => PlaceCommand(choice),
                 AimAction.Harvest => new TargetAction { type = "harvest", position = target.Object.position },
                 AimAction.OpenTreasure => new TargetAction { type = "open-treasure", position = new Cell(target.TerrainCell) },
                 AimAction.Hit => new HeldAction { type = "hit", instanceId = HeldItem.id,
                     position = target.Terrain != null ? new Cell(target.TerrainCell) : target.Object?.position ?? target.Feature.position },
-                AimAction.Fill => new HeldAction { type = "fill", instanceId = HeldItem.id, position = target.Feature.position },
+                AimAction.Fill => new HeldAction { type = "fill", instanceId = HeldItem.id,
+                    position = target.Terrain != null ? new Cell(target.TerrainCell) : target.Feature.position },
                 AimAction.Pickup => new PickupAction { type = "pickup", dropId = target.Drop.id, position = target.Drop.position },
                 _ => throw new ArgumentOutOfRangeException(nameof(action)),
             };
             command.player = world.Feet();
-            StartCommand(command.Command(snapshot.revision), false);
+            StartCommand(command.Command(snapshot.revision, season), false);
+        }
+
+        private PlaceAction PlaceCommand(AimChoice choice)
+        {
+            PlaceAction action = config.IsSeasonal
+                ? new FacePlaceAction { source = new Cell(choice.Target.SourceCell) }
+                : new PlaceAction();
+            action.type = "place";
+            action.kind = selected.kind;
+            action.position = new Cell(choice.PlacementCell);
+            return action;
         }
     }
 }

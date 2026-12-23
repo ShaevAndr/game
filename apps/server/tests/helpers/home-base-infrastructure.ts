@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
+import type { Db } from 'mongodb';
 import { generateHomeBaseTerrain, homeBaseDropMs, homeBaseFeatures, homeBasePlot, homeBaseTerrainReader, homeBaseTreasure,
-  sameVoxel, type HomeBaseAction, type HomeBaseBuild, type HomeBaseCommand, type HomeBaseState, type HomeBaseTerrain,
-  type HomeBaseView, type InventoryView, type VoxelPosition } from '@game/core';
+  sameVoxel, type HomeBaseAction, type HomeBaseBuild, type HomeBaseCommand, type HomeBaseSeason, type HomeBaseState,
+  type HomeBaseTerrain, type HomeBaseView, type InventoryView, type RecipeIngredient, type VoxelPosition } from '@game/core';
 import { Database } from '../../src/infrastructure/database/database.service';
 import { InventoryService } from '../../src/modules/inventory/application/inventory.service';
 
@@ -356,4 +357,132 @@ export async function verifyHomeBase(app: INestApplication, request: Request, he
   assert.equal(structureHp(saved, floor), 40 - weakStoneDamage);
   assert.equal(await db.selectFrom('inventory_ground_items').select('id').where('id', '=', expiredDrop.id).executeTakeFirst(), undefined);
   return { path, invPath, snapshot: saved, chestId: chest.inventoryId, storedItemId: item.id, droppedItem: quality };
+}
+
+interface BaseScene {
+  season?: HomeBaseSeason;
+  plot: typeof homeBasePlot;
+  terrain: HomeBaseTerrain;
+  builds: { kind: HomeBaseBuild; ingredients: RecipeIngredient[]; maxHp?: number }[];
+}
+
+export async function verifySeasonalHomeBase(app: INestApplication, request: Request, heroId: string, catalog: Db) {
+  const path = `/characters/${heroId}/home-base`;
+  const seasonQuery = (season?: HomeBaseSeason) => season ? `?season=${season}` : '';
+  const getBase = (season?: HomeBaseSeason) => request<HomeBaseView>(path + seasonQuery(season));
+  const getScene = (season?: HomeBaseSeason) => request<BaseScene>(path + '/scene' + seasonQuery(season));
+  const getInventory = () => request<InventoryView>(`/characters/${heroId}/inventories`);
+  const apply = (command: HomeBaseCommand) => request<HomeBaseView>(path + '/actions', command);
+  const inventory = app.get(InventoryService);
+  const stock = (view: InventoryView, itemId: string) => view.items
+    .filter(item => item.inventoryId === heroId && item.itemId === itemId && !item.equippedSlot)
+    .reduce((sum, item) => sum + item.quantity, 0);
+
+  const blocks = catalog.collection('homeBaseBlocks');
+  const ingredients = [{ itemId: 'flint', quantity: 3 }, { itemId: 'tree-resin', quantity: 1 }];
+  const customized = await blocks.updateOne({ kind: 'basalt' }, { $set: { 'build.ingredients': ingredients } });
+  assert.equal(customized.modifiedCount, 1);
+  const classic = await getBase();
+  const classicScene = await getScene();
+  const summer = await getScene('summer');
+  const winter = await getScene('winter');
+  assert.equal(summer.season, 'summer');
+  assert.equal(winter.season, 'winter');
+  assert.deepEqual(summer.plot, winter.plot);
+  assert.notDeepEqual(summer.terrain.cells, winter.terrain.cells);
+  const emptySeason = { revision: 0, objects: [], drops: [], terrainChanges: [], features: [] };
+  assert.deepEqual(await getBase('summer'), emptySeason);
+  assert.deepEqual(await getBase('winter'), emptySeason);
+
+  const recipe = summer.builds.find(build => build.kind === 'basalt');
+  assert.ok(recipe);
+  assert.deepEqual(recipe.ingredients, ingredients);
+  assert.deepEqual(winter.builds.find(build => build.kind === recipe.kind), recipe);
+  assert.ok(!classicScene.builds.some(build => build.kind === recipe.kind));
+  const supply = async () => {
+    const backpack = await getInventory();
+    for (const { itemId, quantity } of recipe.ingredients) {
+      const missing = quantity - stock(backpack, itemId);
+      if (missing > 0) await inventory.receive(heroId, itemId, missing, randomUUID());
+    }
+  };
+  await supply();
+  assert.equal(summer.plot.blockSizeMeters, .75);
+  assert.equal(winter.plot.blockSizeMeters, summer.plot.blockSizeMeters);
+  assert.deepEqual(summer.plot.size, { x: 64, y: 36, z: 64 });
+  assert.deepEqual(winter.plot.size, summer.plot.size);
+  assert.equal(summer.terrain.subdivision, 2);
+  const spawn = summer.plot.spawn;
+  const player = { ...spawn, z: spawn.z + 1 };
+  // The cave entrance has clear cells and rock support in both seasons.
+  const entrance = { x: Math.floor(spawn.x), y: Math.floor(spawn.y) - 1, z: Math.floor(spawn.z) + 2 };
+  const source = { ...entrance, x: entrance.x + 1 };
+  const placement = { ...source, y: source.y + 1 };
+  const place = { type: 'place', kind: recipe.kind, position: placement, player } as const;
+  const summerPlace: HomeBaseCommand = { operationId: randomUUID(), season: 'summer', expectedRevision: 0,
+    action: { ...place, source } };
+  const missingSource = await request<{ message: string }>(path + '/actions', { ...summerPlace, action: place }, 400);
+  assert.match(missingSource.message, /action.source/i);
+  const summerBuilt = await apply(summerPlace);
+  assert.equal(summerBuilt.revision, 1);
+  assert.deepEqual(summerBuilt.objects, [{ kind: recipe.kind, position: placement, hp: recipe.maxHp }]);
+  const spent = await getInventory();
+  for (const { itemId } of recipe.ingredients) assert.equal(stock(spent, itemId), 0);
+  assert.deepEqual(await apply(summerPlace), summerBuilt);
+  await request(path + '/actions', { ...summerPlace, operationId: randomUUID() }, 409);
+  assert.deepEqual(await getBase('winter'), emptySeason);
+
+  const winterPlace = { ...summerPlace, season: 'winter' } satisfies HomeBaseCommand;
+  await request(path + '/actions', winterPlace, 409);
+  const winterRetry = { ...winterPlace, operationId: randomUUID() };
+  const shortage = await request<{ message: string }>(path + '/actions', winterRetry, 400);
+  assert.match(shortage.message, /недостаточно материала/i);
+  assert.deepEqual(await getBase('winter'), emptySeason);
+  assert.deepEqual(await getInventory(), spent);
+  await supply();
+  const winterBuilt = await apply(winterRetry);
+  assert.deepEqual(winterBuilt, summerBuilt);
+  const backpack = await getInventory();
+  for (const { itemId } of recipe.ingredients) assert.equal(stock(backpack, itemId), 0);
+  const pick = backpack.items.find(item => item.inventoryId === heroId && item.itemId === 'mining-pick');
+  assert.ok(pick);
+
+  const hit = async (scene: BaseScene, position: VoxelPosition, built: HomeBaseView) => {
+    const initial = homeBaseTerrainReader(scene.terrain)(position);
+    assert.ok(initial, 'expected terrain below the target');
+    const edited = await apply({ operationId: randomUUID(), season: scene.season, expectedRevision: built.revision,
+      action: { type: 'hit', position, player, instanceId: pick.id } });
+    assert.equal(edited.revision, built.revision + 1);
+    assert.deepEqual(edited.objects, built.objects);
+    assert.equal(edited.terrainChanges.length, 1);
+    const [change] = edited.terrainChanges;
+    assert.deepEqual(change.position, position);
+    assert.ok(change.hp > 0 && change.hp < initial.maxHp);
+    return edited;
+  };
+  const summerEdited = await hit(summer, entrance, summerBuilt);
+  assert.deepEqual(await getBase('winter'), winterBuilt);
+  assert.deepEqual(await getBase('summer'), summerEdited);
+  const winterEdited = await hit(winter, { ...entrance, x: entrance.x - 1 }, winterBuilt);
+  assert.deepEqual(await getBase('summer'), summerEdited);
+  assert.deepEqual(await getBase('winter'), winterEdited);
+  assert.deepEqual(await getBase(), classic);
+  assert.deepEqual(await getScene(), classicScene);
+
+  // Change the live catalog so regenerating the terrain on restart would fail the scene comparison.
+  const updated = await blocks.updateMany(
+    { kind: { $in: ['grass', 'snowy-grass'] } }, { $set: { color: '#010203' } },
+  );
+  assert.equal(updated.modifiedCount, 2);
+
+  return async () => {
+    assert.deepEqual(await getScene('summer'), summer);
+    assert.deepEqual(await getScene('winter'), winter);
+    assert.deepEqual(await getBase('summer'), summerEdited);
+    assert.deepEqual(await getBase('winter'), winterEdited);
+    assert.deepEqual(await getBase(), classic);
+    assert.deepEqual(await getScene(), classicScene);
+    assert.deepEqual(await apply(summerPlace), summerEdited);
+    assert.deepEqual(await getInventory(), backpack);
+  };
 }

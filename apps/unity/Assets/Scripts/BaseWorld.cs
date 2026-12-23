@@ -19,6 +19,7 @@ namespace ElementalTactics
         public readonly Vector3Int TerrainCell;
         public readonly Transform Model;
         public readonly bool BuildSurface;
+        public Vector3Int SourceCell => Object != null ? Object.position.Vector : TerrainCell;
 
         public BaseAim(RaycastHit hit, PlacedObject placed = null, BaseFeature feature = null,
             BaseDrop drop = null, Transform model = null, bool buildSurface = false,
@@ -39,6 +40,7 @@ namespace ElementalTactics
     {
         private const int TargetLayers = Physics.DefaultRaycastLayers;
         private readonly Dictionary<Vector3Int, BaseVoxel> voxels = new();
+        private readonly Dictionary<string, BuildOption> builds = new();
         private readonly Dictionary<string, Material> materials = new();
         private readonly HashSet<Vector3Int> visibleCells = new();
         private readonly List<Vector3Int> removed = new();
@@ -59,7 +61,7 @@ namespace ElementalTactics
         private float previousFogStart, previousFogEnd;
         private AmbientMode previousAmbientMode;
         private Color previousAmbientLight;
-        private float pitch = 12f;
+        private float pitch;
         private float speedY;
 
         private float Scale => config.plot.blockSizeMeters;
@@ -68,6 +70,8 @@ namespace ElementalTactics
         public void Open(SceneConfig scene)
         {
             config = scene;
+            pitch = scene.IsSeasonal ? 4f : 12f;
+            foreach (var build in scene.builds) builds.Add(build.kind, build);
             surface = Resources.Load<Material>("BaseSurface");
             visuals = new BaseVisuals(Paint);
             var size = scene.plot.size.Vector;
@@ -177,7 +181,7 @@ namespace ElementalTactics
             var walking = player.transform.TransformDirection(new Vector3(movement.x, 0f, movement.y));
             var hit = player.Move((walking * config.movement.speedMeters + Vector3.up * speedY) * dt);
             if ((hit & CollisionFlags.Above) != 0) speedY = Mathf.Min(0f, speedY);
-            diggingLight.enabled = view.transform.position.y < Scale;
+            diggingLight.enabled = view.transform.position.y < (config.IsSeasonal ? config.plot.spawn.y : 1f) * Scale;
         }
 
         public Point Feet()
@@ -202,10 +206,11 @@ namespace ElementalTactics
             if (terrain.HitCell(hit, out var terrainCell))
             {
                 var block = terrain.At(terrainCell);
-                return new BaseAim(hit, buildSurface: block.kind != "treasure", terrain: block, terrainCell: terrainCell);
+                return new BaseAim(hit, buildSurface: !block.IsPassable && (config.IsSeasonal || block.kind != "treasure"),
+                    terrain: block, terrainCell: terrainCell);
             }
             var voxel = hit.collider.GetComponentInParent<BaseVoxel>();
-            return new BaseAim(hit, placed: voxel?.Object, model: voxel?.transform, buildSurface: IsBuilding(voxel));
+            return new BaseAim(hit, placed: voxel?.Object, model: voxel?.transform, buildSurface: IsSupport(voxel));
         }
 
         public bool CanPlace(BaseAim aim, string kind, out Vector3Int cell)
@@ -213,17 +218,23 @@ namespace ElementalTactics
             cell = default;
             if (!aim.BuildSurface) return false;
             var normal = Vector3Int.RoundToInt(aim.Hit.normal);
-            cell = (aim.Object != null ? aim.Object.position.Vector : aim.TerrainCell) + normal;
+            if (normal.sqrMagnitude != 1) return false;
+            cell = aim.SourceCell + normal;
             var size = config.plot.size.Vector;
             if (cell.x < 0 || cell.y < config.plot.minY || cell.z < 0 || cell.x >= size.x || cell.y >= size.y || cell.z >= size.z
                 || terrain.At(cell) != null || voxels.ContainsKey(cell) || resources.Occupies(cell)) return false;
 
-            if (cell.y >= 0 && cell.y <= 4 && Entrance(cell)) return false;
+            var spawnY = config.plot.spawn.y;
+            if (cell.y >= spawnY - 1f && cell.y <= spawnY + 3f && Entrance(cell)) return false;
             var below = cell + Vector3Int.down;
             var foundation = terrain.At(below);
-            if (kind == "herb") return cell.y == 1 && foundation?.kind == "grass";
-            if (kind == "chest" && (foundation == null || foundation.kind == "treasure")
-                && !IsBuilding(voxels.GetValueOrDefault(below))) return false;
+            if (config.IsSeasonal)
+            {
+                if (!InReach(new Cell(cell)) || !CanSeeCell(aim.SourceCell) || !CanSeeCell(cell)) return false;
+                if (kind == "herb" && foundation?.generation?.role != "surface") return false;
+            }
+            else if (kind == "herb") return cell.y == 1 && foundation?.kind == "grass";
+            if (kind == "chest" && !IsSupport(foundation) && !IsSupport(voxels.GetValueOrDefault(below))) return false;
 
             var feet = Feet().Vector * Scale;
             var height = config.movement.heightMeters;
@@ -242,7 +253,8 @@ namespace ElementalTactics
         {
             if (aim.Terrain.kind == "bedrock") return "неразрушимо";
             var cell = aim.TerrainCell;
-            if (cell.y == 0 && Entrance(cell)) return "защищённый вход";
+            if (cell.y == config.plot.spawn.y - 1f && Entrance(cell)) return "защищённый вход";
+            if (config.IsSeasonal) return "";
             var above = cell + Vector3Int.up;
             if (voxels.GetValueOrDefault(above)?.Object.kind is "chest" or "herb" ||
                 resources.HasFeature(above) || terrain.At(above)?.kind == "treasure") return "служит опорой";
@@ -262,17 +274,33 @@ namespace ElementalTactics
             return bounds.SqrDistance(eye) <= config.movement.reachMeters * config.movement.reachMeters;
         }
 
-        private static bool IsBuilding(BaseVoxel voxel) => voxel?.Object.kind is "masonry" or "planks";
+        private bool CanSeeCell(Vector3Int cell)
+        {
+            var eye = view.transform.position;
+            var offset = ((Vector3)cell + Vector3.one * .5f) * Scale - eye;
+            if (!Physics.Raycast(eye, offset.normalized, out var hit, offset.magnitude,
+                TargetLayers, QueryTriggerInteraction.Ignore)) return true;
+            if (terrain.HitCell(hit, out var hitCell)) return hitCell == cell;
+            return hit.collider.GetComponentInParent<BaseVoxel>()?.Object.position.Vector == cell;
+        }
+
+        private bool IsSupport(TerrainMaterial material) => material != null && (config.IsSeasonal
+            ? !material.IsPassable : material.kind != "treasure");
+
+        private bool IsSupport(BaseVoxel voxel) => BuildOption.IsBlock(voxel?.Object.kind)
+            || (config.IsSeasonal && voxel?.Object.kind == "chest");
 
         public void Highlight(BaseAim aim, bool placement, Vector3Int cell)
         {
             if (placement) aimMarker.Placement(cell, aim.Hit.normal);
-            else if (aim.Terrain != null) aimMarker.CellTarget(aim.TerrainCell);
+            else if (aim.Terrain != null || (config.IsSeasonal && aim.Object != null && aim.BuildSurface))
+                aimMarker.CellTarget(aim.SourceCell);
             else aimMarker.Target(aim.Model);
         }
 
         public void ClearHighlight() => aimMarker.Hide();
-        public void SetHeld(string itemId, string kind, string toolClassId) => held.Set(itemId, kind, toolClassId);
+        public void SetHeld(string itemId, string kind, string toolClassId, Color? blockColor) =>
+            held.Set(itemId, kind, toolClassId, blockColor);
 
         public void UpdateDrops(long now) => resources.UpdateDrops(now);
 
@@ -348,10 +376,12 @@ namespace ElementalTactics
             }
             else
             {
-                var masonry = entry.kind == "masonry";
-                Cube("Блок", model.transform, Vector3.one * .5f, Vector3.one, masonry
-                    ? Paint("stone", new Color(.49f, .54f, .57f))
-                    : Paint("wood", new Color(.62f, .43f, .25f)));
+                var build = builds.GetValueOrDefault(entry.kind);
+                var material = build?.BlockColor is { } color
+                    ? Paint("build-" + entry.kind, color)
+                    : entry.kind == "masonry" ? Paint("stone", new Color(.49f, .54f, .57f))
+                    : Paint("wood", new Color(.62f, .43f, .25f));
+                Cube("Блок", model.transform, Vector3.one * .5f, Vector3.one, material);
             }
             return voxel;
         }

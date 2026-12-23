@@ -20,6 +20,8 @@ const materials = [
   { itemId: 'flint', quantity: 32, operationId: 'ad000000-0000-4000-8000-000000000009' },
   { itemId: 'oak-wood', quantity: 32, operationId: 'ad000000-0000-4000-8000-000000000010' },
   { itemId: 'tree-resin', quantity: 90, operationId: 'ad000000-0000-4000-8000-000000000011' },
+  { itemId: 'digging-shovel', quantity: 1, operationId: 'ad000000-0000-4000-8000-000000000012' },
+  { itemId: 'herbal-sickle', quantity: 1, operationId: 'ad000000-0000-4000-8000-000000000013' },
 ];
 
 async function main() {

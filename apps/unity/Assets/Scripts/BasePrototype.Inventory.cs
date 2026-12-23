@@ -51,11 +51,11 @@ namespace ElementalTactics
             {
                 var definition = Definition(held.itemId);
                 selected = BuildForItem(held.itemId);
-                world.SetHeld(held.itemId, selected?.kind ?? definition?.groupId, definition?.toolClassId);
+                world.SetHeld(held.itemId, selected?.kind ?? definition?.groupId, ToolClass(definition), selected?.BlockColor);
                 hud.HeldName(ItemName(held.itemId));
                 return;
             }
-            world.SetHeld(selected?.kind, selected?.kind, null);
+            world.SetHeld(selected?.kind, selected?.kind, null, selected?.BlockColor);
             hud.HeldName(selected?.name);
         }
 
@@ -136,7 +136,7 @@ namespace ElementalTactics
             return new BaseInventorySlot
             {
                 Name = ItemName(item.itemId), ItemId = item.itemId, Kind = definition?.groupId,
-                ToolClassId = definition?.toolClassId, Quantity = item.quantity, Held = heldItemId == item.id,
+                ToolClassId = ToolClass(definition), Quantity = item.quantity, Held = heldItemId == item.id,
                 FrameColor = item.quality?.rank?.frameColor,
                 Open = () => { if (!busy) ShowItemActions(item, from, to); },
                 TakeInHand = CanHold(item) ? () => HoldItem(item, toggle: false) : null,
@@ -243,7 +243,7 @@ namespace ElementalTactics
                 type = "drop", instanceId = item.id, quantity = quantity, player = player,
                 position = new Cell(Vector3Int.FloorToInt(player.Vector)),
             };
-            StartCommand(action.Command(snapshot.revision), false);
+            StartCommand(action.Command(snapshot.revision, season), false);
         }
     }
 }

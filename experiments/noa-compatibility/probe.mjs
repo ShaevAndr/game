@@ -19,11 +19,23 @@ export function validateCatalog(input) {
     ids.add(item.id);
     if (item.toolClassId && (!positive(item.powerMultiplier) || item.powerMultiplier > 10)) fail('CATALOG', 'Некорректная сила инструмента');
   }
+  const groups = new Set();
+  for (const group of catalog.groups ?? []) {
+    if (!/^[a-z][a-z0-9-]{0,63}$/.test(group.id) || groups.has(group.id)
+      || typeof group.name !== 'string' || !group.name.trim()) fail('CATALOG', 'Некорректная группа блоков');
+    groups.add(group.id);
+  }
+  const validGroups = ids => ids === undefined || (Array.isArray(ids)
+    && new Set(ids).size === ids.length && ids.every(id => groups.has(id)));
   const items = new Map(catalog.items.map(item => [item.id, item]));
   for (const item of catalog.items) if (item.worldObject) {
     const object = item.worldObject;
     if (!positive(object.maxHp) || object.maxHp > 1000000 || !/^#[a-f\d]{6}$/i.test(object.color)
-      || !Array.isArray(object.allowedToolClassIds) || !object.allowedToolClassIds.length || !Array.isArray(object.drops)) fail('CATALOG', 'Некорректный объект мира');
+      || !validGroups(object.groupIds) || !Array.isArray(object.allowedToolClassIds) || !object.allowedToolClassIds.length || !Array.isArray(object.drops)) fail('CATALOG', 'Некорректный объект мира');
+    const generation = object.generation;
+    if (generation !== undefined && (!generation || !/^[a-z][a-z0-9-]{0,63}$/.test(generation.role)
+      || !Array.isArray(generation.seasons) || !generation.seasons.length
+      || generation.seasons.some(season => season !== 'summer' && season !== 'winter'))) fail('CATALOG', 'Некорректные условия генерации блока');
     for (const drop of object.drops) if (!items.has(drop.itemId) || items.get(drop.itemId).worldObject || !positive(drop.min) || !positive(drop.max)
       || drop.min > drop.max || drop.max > 9999 || !Number.isSafeInteger(drop.chanceBps) || drop.chanceBps < 0 || drop.chanceBps > 10000) fail('CATALOG', 'Некорректная таблица добычи');
   }
@@ -43,7 +55,8 @@ export function createProbe(view, options = {}) {
   const definitions = new Map(catalog.items.map(item => [item.id, item]));
   const source = structuredClone(view), newId = () => crypto.randomUUID();
   const palette = catalog.items.filter(item => item.worldObject).map(item => ({ id: item.id, name: item.name,
-    color: item.worldObject.color, allowedToolClassIds: item.worldObject.allowedToolClassIds }));
+    color: item.worldObject.color, allowedToolClassIds: item.worldObject.allowedToolClassIds,
+    passable: item.worldObject.passable, liquid: item.worldObject.liquid, groupIds: item.worldObject.groupIds }));
   function receive(items, itemId, quantity) {
     const definition = definitions.get(itemId);
     if (!definition || definition.worldObject || !positive(quantity)) fail('ITEM', 'Предмет нельзя получить');
@@ -81,7 +94,11 @@ export function createProbe(view, options = {}) {
         || item.quantity > definitions.get(item.itemId).stackLimit)) fail('CATALOG', 'Определение сохранённого предмета недоступно или повреждено');
     if (state.selectedItems[actor] && !items.some(item => item.id === state.selectedItems[actor])) fail('CATALOG', 'Выбранный экземпляр отсутствует');
   }
-  const publicCatalog = { items: catalog.items.filter(item => !item.worldObject).map(({ worldObject, ...item }) => item), recipes: catalog.recipes };
+  const publicCatalog = {
+    items: catalog.items.filter(item => !item.worldObject).map(({ worldObject, ...item }) => item),
+    groups: catalog.groups ?? [],
+    recipes: catalog.recipes.map(recipe => ({ ...recipe, groupIds: definitions.get(recipe.blockId).worldObject.groupIds })),
+  };
   const snapshot = () => structuredClone({ catalog: publicCatalog, view: { ...source, revision: state.revision,
     region: { ...source.region, revision: state.revision, palette, blocks: state.blocks } }, knownAir: state.knownAir,
     drops: state.drops, inventory: state.inventory, selectedItems: state.selectedItems, capacity, intervalMs });
@@ -138,6 +155,11 @@ export function createProbe(view, options = {}) {
     } else if (command.type === 'place') {
       const recipe = catalog.recipes.find(recipe => recipe.id === command.recipeId);
       if (!recipe || !inside(position) || block || !next.knownAir.includes(targetKey) || !nearby(position, 5)) fail('PLACEMENT', 'Здесь нельзя установить выбранную постройку');
+      if (options.requirePlacementFace) {
+        const face = command.source;
+        if (!inside(face) || Math.abs(face.x - position.x) + Math.abs(face.y - position.y) + Math.abs(face.z - position.z) !== 1
+          || !next.blocks.some(entry => key(entry.position) === key(face))) fail('PLACEMENT', 'Выбери грань соседнего блока');
+      }
       const spawn = source.location.position;
       const occupied = [...Object.values(next.positions), { x: spawn.x + .5, y: spawn.y, z: spawn.z + .5 }];
       if (occupied.some(p => position.x + 1 > p.x - .3 && position.x < p.x + .3 && position.z + 1 > p.z - .3

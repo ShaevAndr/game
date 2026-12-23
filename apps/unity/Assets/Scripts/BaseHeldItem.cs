@@ -28,19 +28,20 @@ namespace ElementalTactics
             model = BaseVisuals.Group("Предмет в руках", camera.transform, Vector3.zero).transform;
         }
 
-        public void Set(string itemId, string kind, string toolClassId)
+        public void Set(string itemId, string kind, string toolClassId, Color? blockColor)
         {
-            var key = BaseItemModels.Key(itemId, kind, toolClassId);
-            if (key == null)
+            var modelKind = blockColor.HasValue ? kind : BaseItemModels.Key(itemId, kind, toolClassId);
+            if (modelKind == null)
             {
                 if (selected != null) selected.SetActive(false);
                 selected = null;
                 camera.enabled = false;
                 return;
             }
+            var key = blockColor.HasValue ? modelKind + ":" + ColorUtility.ToHtmlStringRGBA(blockColor.Value) : modelKind;
             if (!models.TryGetValue(key, out var item))
             {
-                item = itemModels.Create(model, key);
+                item = itemModels.Create(model, modelKind, blockColor);
                 item.transform.localRotation = Quaternion.Euler(12f, -21f, -23f);
                 itemModels.AddGrip(item.transform);
                 models.Add(key, item);
