@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { INestApplication } from '@nestjs/common';
 import {
-  homeBaseSeasonalPlot, type Account, type Character, type HomeBaseAction, type HomeBaseView, type InventoryResult, type InventoryView,
+  homeBaseSeasonalPlot, type Account, type Character, type ChatFeed, type ChatMessage, type HomeBaseAction, type HomeBaseView, type InventoryResult, type InventoryView,
   type PartyAction, type PartyCommandResult, type PartyState, type WorldPosition,
 } from '@game/core';
 import { InventoryService } from '../../src/modules/inventory/application/inventory.service';
@@ -61,6 +61,9 @@ export async function verifyHomeBaseExpedition(app: INestApplication,
   assert.deepEqual(refused.visit?.players.find(player => player.characterId === guest.hero.id)?.position, guestAt);
   assert.equal(refused.visit?.revision, 0);
   await guest.request(visitPath + '/leave', { operationId: randomUUID(), membershipId: joined.membershipId }, 403);
+  const message = await leader.request<ChatMessage>('/chat/messages', { operationId: randomUUID(), authorCharacterId: leader.hero.id,
+    destination: { kind: 'party', partyId: invitation.party!.id }, segments: [{ kind: 'text', text: 'У входа в пещеру' }] });
+  assert.ok((await guest.request<ChatFeed>('/chat/feed?view=party')).messages.some(entry => entry.id === message.id));
 
   const state = (request: Request) => request<HomeBaseView>(visitPath + '/state');
   const actionCommand = (membershipId: string, expectedRevision: number, action: HomeBaseAction) =>
@@ -119,6 +122,7 @@ export async function verifyHomeBaseExpedition(app: INestApplication,
   assert.deepEqual(await leader.request(prefix + '/current'), { visit: null });
   assert.deepEqual(await leader.request(prefix + '/enter', begin), { visit: null });
   assert.equal((await leader.request<PartyState>('/parties')).party, null);
+  assert.ok(!(await leader.request<ChatFeed>('/chat/feed?view=party')).messages.some(entry => entry.id === message.id));
   await leader.request(visitPath + '/state', undefined, 403);
   const handedOff = (await guest.request<ExpeditionReply>(prefix + '/current')).visit;
   assert.ok(handedOff);
