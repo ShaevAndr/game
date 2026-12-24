@@ -6,7 +6,7 @@ namespace ElementalTactics
     internal enum BaseGlyph
     {
         None, Refresh, Place, Interact, Jump, Move, Crosshair,
-        Chest, Herb, Strike, Fill, Pickup, Empty,
+        Chest, Herb, Strike, Fill, Pickup, Empty, Party, Chat,
     }
 
     [RequireComponent(typeof(CanvasRenderer))]
@@ -97,6 +97,17 @@ namespace ElementalTactics
                     break;
                 case BaseGlyph.Empty:
                     pen.Path(12, 9, 15, 12, 12, 15, 9, 12, 12, 9);
+                    break;
+                case BaseGlyph.Party:
+                    pen.Arc(9, 7, 3, 0, 360);
+                    pen.Arc(16, 8, 2.5f, 0, 360);
+                    pen.Path(3, 20, 3, 16, 6, 13, 12, 13, 15, 16, 15, 20, 3, 20);
+                    pen.Path(16, 13, 19, 13, 22, 16, 22, 20, 18, 20);
+                    break;
+                case BaseGlyph.Chat:
+                    pen.Path(3, 4, 21, 4, 21, 17, 10, 17, 5, 21, 5, 17, 3, 17, 3, 4);
+                    pen.Path(7, 9, 17, 9);
+                    pen.Path(7, 12, 14, 12);
                     break;
             }
         }

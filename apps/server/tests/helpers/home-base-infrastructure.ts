@@ -413,9 +413,9 @@ export async function verifySeasonalHomeBase(app: INestApplication, request: Req
   assert.deepEqual(winter.plot.size, summer.plot.size);
   assert.equal(summer.terrain.subdivision, 2);
   const spawn = summer.plot.spawn;
-  const player = { ...spawn, z: spawn.z + 1 };
+  const player = { ...spawn, z: spawn.z + 2 };
   // The cave entrance has clear cells and rock support in both seasons.
-  const entrance = { x: Math.floor(spawn.x), y: Math.floor(spawn.y) - 1, z: Math.floor(spawn.z) + 2 };
+  const entrance = { x: Math.floor(spawn.x), y: Math.floor(spawn.y) - 1, z: Math.floor(spawn.z) + 3 };
   const source = { ...entrance, x: entrance.x + 1 };
   const placement = { ...source, y: source.y + 1 };
   const place = { type: 'place', kind: recipe.kind, position: placement, player } as const;

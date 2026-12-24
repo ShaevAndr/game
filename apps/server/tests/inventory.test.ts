@@ -17,11 +17,13 @@ import { TransactionContext, UnitOfWork } from '../src/shared/application/unit-o
 function fixture() {
   type State = {
     characters: Record<string, Character>; inventories: Record<string, InventoryState>;
+    chests: Record<string, InventoryState>;
     receipts: Record<string, { signature: string; result: InventoryResult | null }>;
     activeCharacters: string[];
   };
-  let state: State = { characters: {}, inventories: {}, receipts: {}, activeCharacters: [] };
+  let state: State = { characters: {}, inventories: {}, chests: {}, receipts: {}, activeCharacters: [] };
   let failSave = false;
+  let failChestSave = false;
   const drafts = new Map<TransactionContext, State>();
   const draft = (context: TransactionContext) => {
     const value = drafts.get(context);
@@ -66,6 +68,23 @@ function fixture() {
     async saveGroundItem() { assert.fail('Unexpected ground item write'); },
     async takeGroundItem() { assert.fail('Unexpected ground item pickup'); },
     async deleteExpiredGroundItems() { assert.fail('Unexpected ground item expiry'); },
+    async insertLocationChest(locationId, chestId, value, context) {
+      assert.equal(value.ownerId, locationId);
+      draft(context).chests[chestId] = structuredClone(value);
+    },
+    async lockLocationChest(locationId, chestId, context) {
+      const chest = draft(context).chests[chestId];
+      return chest?.ownerId === locationId ? structuredClone(chest) : undefined;
+    },
+    async saveLocationChest(locationId, chestId, value, context) {
+      assert.equal(draft(context).chests[chestId].ownerId, locationId);
+      draft(context).chests[chestId] = structuredClone(value);
+      if (failChestSave) throw new Error('chest persistence failed');
+    },
+    async deleteLocationChest(locationId, chestId, context) {
+      assert.equal(draft(context).chests[chestId].ownerId, locationId);
+      delete draft(context).chests[chestId];
+    },
     async claimOperation(id, signature, context) {
       return draft(context).receipts[id] ??= { signature, result: null };
     },
@@ -82,8 +101,43 @@ function fixture() {
     };
     return hero;
   };
-  return { inventory, seed, state: () => state, failSave: (value: boolean) => { failSave = value; } };
+  return {
+    inventory, seed, transactions, state: () => state,
+    failSave: (value: boolean) => { failSave = value; },
+    failChestSave: (value: boolean) => { failChestSave = value; },
+  };
 }
+
+test('location chest keeps ownership and rolls both inventories back on a failed transfer', async () => {
+  const { inventory, seed, transactions, state, failChestSave } = fixture();
+  const depositor = seed('Вкладчик'), recipient = seed('Спутник'), location = randomUUID();
+  const chest = await transactions.run(context => inventory.createLocationChest(location, 'Сундук', 24, context));
+  const ore = (await inventory.get(depositor.id)).items.find(item => item.itemId === 'iron-ore')!;
+  const deposit = { direction: 'deposit' as const, instanceId: ore.id, quantity: 3 };
+  const before = structuredClone(state());
+  failChestSave(true);
+  await assert.rejects(transactions.run(context =>
+    inventory.moveLocationChest(depositor.id, location, chest, deposit, seedContent, context)), /chest persistence failed/);
+  assert.deepEqual(state(), before);
+  failChestSave(false);
+  const moved = await transactions.run(context =>
+    inventory.moveLocationChest(depositor.id, location, chest, deposit, seedContent, context));
+  const view = await transactions.run(context => inventory.readLocationChest(recipient.id, location, chest, seedContent, context));
+  const sharedItem = view.items.find(item => item.id === moved.itemIds[0]);
+  assert.equal(sharedItem?.ownerId, location);
+  assert.equal(sharedItem?.quantity, deposit.quantity);
+  assert.deepEqual(sharedItem?.actions.map(action => action.id), ['inspect', 'transfer']);
+  assert.equal(view.items.find(item => item.id === ore.id), undefined);
+  assert.equal(await transactions.run(context => inventory.locationChestStatus(location, chest, true, context)), 'not-empty');
+  await assert.rejects(transactions.run(context =>
+    inventory.readLocationChest(recipient.id, randomUUID(), chest, seedContent, context)), /Сундук недоступен/);
+  const withdraw = { direction: 'withdraw' as const, instanceId: moved.itemIds[0], quantity: deposit.quantity };
+  await transactions.run(context => inventory.moveLocationChest(recipient.id, location, chest, withdraw, seedContent, context));
+  const taken = (await inventory.get(recipient.id)).items.find(item => item.id === withdraw.instanceId);
+  assert.equal(taken?.ownerId, recipient.id);
+  assert.equal(taken?.inventoryId, recipient.id);
+  assert.equal(await transactions.run(context => inventory.locationChestStatus(location, chest, true, context)), 'removed');
+});
 
 test('inventory service persists equip, replacement and unequip with character projections and replay receipts', async () => {
   const f = fixture(), hero = f.seed('Воин');

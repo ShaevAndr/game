@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { homeBaseTerrainReader, seasonalHomeBaseBlocks } from '@game/core';
+import { hitHomeBaseStructure, homeBaseTerrainReader, seasonalHomeBaseBlocks } from '@game/core';
 import { subdivideSeasonalSave } from '../src/modules/home-base/application/subdivide-seasonal-save';
 
 test('subdivision preserves missing terrain, buildings, and the original chest inventory', () => {
@@ -23,9 +23,12 @@ test('subdivision preserves missing terrain, buildings, and the original chest i
   });
   assert.equal(result.terrain.subdivision, 2);
   assert.equal(result.revision, 4);
-  const buildings = result.objects.filter(object => object.kind === 'masonry');
+  const buildings = result.objects.filter(object => object.kind !== 'chest' && object.kind !== 'herb');
   assert.equal(buildings.length, 8);
   assert.equal(buildings.filter(object => !object.salvageDisabled).length, 1);
+  const tool = { toolClassId: 'pickaxe', power: 100, instanceId: 'pickaxe', ownerCharacterId: 'hero', usedAt: 0 };
+  assert.deepEqual(buildings.flatMap(object => hitHomeBaseStructure(object, tool, result.terrain).loot),
+    [{ itemId: 'flint', quantity: 1 }]);
   assert.deepEqual(result.objects.find(object => object.kind === 'chest'), {
     kind: 'chest', position: { x: 8, y: 4, z: 16 }, inventoryId: 'original-inventory',
   });

@@ -1,10 +1,7 @@
-import type { HomeBaseBlockGroup, HomeBaseSeason, HomeBaseState, HomeBaseTerrain } from '@game/core';
+import type { HomeBaseSeason, HomeBaseState, SeasonalHomeBase } from '@game/core';
 import type { TransactionContext } from '../../../shared/application/unit-of-work';
 
-export interface SeasonalHomeBase extends HomeBaseState {
-  terrain: HomeBaseTerrain;
-  blockGroups: HomeBaseBlockGroup[];
-}
+export type { SeasonalHomeBase } from '@game/core';
 
 export interface HomeBaseRecord extends HomeBaseState {
   seasons?: Partial<Record<HomeBaseSeason, SeasonalHomeBase>>;

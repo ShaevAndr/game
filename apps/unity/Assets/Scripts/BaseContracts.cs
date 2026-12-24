@@ -181,5 +181,6 @@ namespace ElementalTactics
         public string body;
         public bool transfer;
         public string itemInstanceId;
+        public string sharedChestId;
     }
 }

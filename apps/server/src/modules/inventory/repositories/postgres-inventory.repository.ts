@@ -91,6 +91,27 @@ export class PostgresInventoryRepository extends InventoryRepository {
       .where('owner_id', '=', ownerId).where('expires_at', '<=', new Date(now)).execute();
   }
 
+  async insertLocationChest(locationId: string, chestId: string, state: InventoryState, context: TransactionContext) {
+    await this.db.session(context).insertInto('inventory_location_chests')
+      .values({ id: chestId, location_id: locationId, data: JSON.stringify(state) }).execute();
+  }
+
+  async lockLocationChest(locationId: string, chestId: string, context: TransactionContext) {
+    const row = await this.db.session(context).selectFrom('inventory_location_chests').select('data')
+      .where('id', '=', chestId).where('location_id', '=', locationId).forUpdate().executeTakeFirst();
+    return row?.data;
+  }
+
+  async saveLocationChest(locationId: string, chestId: string, state: InventoryState, context: TransactionContext) {
+    await this.db.session(context).updateTable('inventory_location_chests').set({ data: JSON.stringify(state) })
+      .where('id', '=', chestId).where('location_id', '=', locationId).returning('id').executeTakeFirstOrThrow();
+  }
+
+  async deleteLocationChest(locationId: string, chestId: string, context: TransactionContext) {
+    await this.db.session(context).deleteFrom('inventory_location_chests')
+      .where('id', '=', chestId).where('location_id', '=', locationId).returning('id').executeTakeFirstOrThrow();
+  }
+
   async claimOperation(id: string, signature: string, context: TransactionContext) {
     const tx = this.db.session(context);
     await tx.insertInto('inventory_operations').values({ id, signature, result: null }).onConflict(conflict => conflict.column('id').doNothing()).execute();

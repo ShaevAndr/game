@@ -5,17 +5,18 @@ import type { VoxelPosition, WorldPosition, WorldTool } from '../world/types';
 import type { WorldView } from '../world/view';
 import { sameVoxel, voxelDistance, voxelNeighbors } from '../world/voxels';
 import { classicHomeBaseKinds, homeBaseBuildKinds, homeBaseBuilds, homeBaseSceneBuilds, homeBaseSeasonSchema, type HomeBaseBuild } from './catalog';
-import { homeBaseSeasonalPlot } from './seasonal-terrain';
-import { homeBaseContains, homeBaseEntrance, homeBaseMinY, homeBasePlot, homeBaseTerrainKey, homeBaseTerrainLoot,
+import { homeBaseContains, homeBaseEntrance, homeBaseTerrainKey, homeBaseTerrainLoot, homeBaseTerrainPlot,
   homeBaseTerrainReader, type HomeBaseTerrain, type HomeBaseTerrainChange, type HomeBaseTerrainMaterial } from './terrain';
 
 export { homeBaseBuilds, homeBaseSceneBuilds, homeBaseSeasonSchema, homeBaseBlockDefinitionSchema, homeBaseBlockGroupSchema,
   seasonalHomeBaseBlocks, seasonalHomeBaseBuilds, seasonalHomeBaseGroups } from './catalog';
 export type { HomeBaseBuild, HomeBaseSeason, HomeBaseBlockDefinition, HomeBaseBlockGroup } from './catalog';
-export { generateSeasonalHomeBaseTerrain, homeBaseSeasonalPlot } from './seasonal-terrain';
-export { generateHomeBaseTerrain, homeBaseMinY, homeBasePlot, homeBaseTerrainLoot,
-  homeBaseTerrainReader, homeBaseTreasure } from './terrain';
+export { generateSeasonalHomeBaseTerrain, seasonalHomeBaseChildPositions, subdivideSeasonalHomeBaseTerrain } from './seasonal-terrain';
+export { generateHomeBaseTerrain, homeBaseMinY, homeBasePlot, homeBaseSeasonalPlot, homeBaseTerrainLoot,
+  homeBaseTerrainReader, homeBaseTreasure, seasonalHomeBaseObjectPosition } from './terrain';
 export type { HomeBaseTerrain, HomeBaseTerrainChange, HomeBaseTerrainMaterial } from './terrain';
+export type { SeasonalHomeBase, HomeBaseExpeditionPose, HomeBaseExpeditionPoses } from './expedition';
+export { homeBaseExpeditionStep } from './expedition';
 export const homeBaseCropMs = 5 * 60 * 1000;
 export const homeBaseHarvest = { itemId: 'healing-herb', quantity: 2 };
 export const homeBaseChestCapacity = 24;
@@ -62,12 +63,12 @@ export const homeBaseCommandSchema = z.object({
 export type HomeBaseAction = z.infer<typeof homeBaseAction>;
 export type HomeBaseCommand = z.infer<typeof homeBaseCommandSchema>;
 type HomeBaseStructure =
-  | { kind: Exclude<HomeBaseBuild, 'herb' | 'chest'>; position: VoxelPosition; hp?: number }
+  | { kind: Exclude<HomeBaseBuild, 'herb' | 'chest'>; position: VoxelPosition; hp?: number; salvageDisabled?: boolean }
   | { kind: 'chest'; position: VoxelPosition; inventoryId: string; hp?: number };
 type HomeBasePlant = { kind: 'herb'; position: VoxelPosition; readyAt: number };
 export type HomeBaseObject = HomeBaseStructure | HomeBasePlant;
 export interface HomeBaseFeatureState { id: string; hp: number }
-export interface HomeBaseDrop { id: string; itemId: string; quantity: number; position: VoxelPosition; expiresAt: number }
+export interface HomeBaseDrop { id: string; itemId: string; quantity: number; position: VoxelPosition; expiresAt: number; ownerCharacterId?: string }
 export interface HomeBaseState {
   revision: number;
   objects: HomeBaseObject[];
@@ -84,7 +85,6 @@ export interface HomeBaseView extends Pick<HomeBaseState, 'revision'> {
   serverTime: number;
 }
 
-const baseSize = homeBasePlot.size;
 const below = (p: VoxelPosition) => ({ ...p, y: p.y - 1 });
 const above = (p: VoxelPosition) => ({ ...p, y: p.y + 1 });
 const find = (state: HomeBaseState, p: VoxelPosition) => state.objects.find(object => sameVoxel(object.position, p));
@@ -118,13 +118,26 @@ const isLiquid = (material: HomeBaseTerrainMaterial) => material.kind === 'water
 const isSolidMaterial = (material: HomeBaseTerrainMaterial | undefined) => !!material && !material.passable && !isLiquid(material);
 
 function homeBaseSolid(state: HomeBaseState, terrainAt: ReturnType<typeof homeBaseTerrainReader>, terrain: HomeBaseTerrain) {
+  const plot = homeBaseTerrainPlot(terrain);
   const solids = new Set(state.objects.filter(object => object.kind !== 'herb').map(object => homeBaseTerrainKey(object.position)));
   if (!terrain.season) {
     for (const feature of homeBaseFeatures) {
       if (feature.kind !== 'water' && featureIsPresent(state, feature)) solids.add(homeBaseTerrainKey(feature.position));
     }
   }
-  return (pos: VoxelPosition) => !homeBaseContains(pos) || isSolidMaterial(terrainAt(pos)) || solids.has(homeBaseTerrainKey(pos));
+  return (pos: VoxelPosition) => !homeBaseContains(pos, plot) || isSolidMaterial(terrainAt(pos)) || solids.has(homeBaseTerrainKey(pos));
+}
+
+export function homeBaseCollision(state: HomeBaseState, terrain: HomeBaseTerrain): WorldSolid {
+  return homeBaseSolid(state, homeBaseTerrainReader(terrain, state.terrainChanges), terrain);
+}
+
+export function homeBaseCanReach(state: HomeBaseState, terrain: HomeBaseTerrain, player: WorldPosition, target: VoxelPosition) {
+  const plot = homeBaseTerrainPlot(terrain);
+  const solid = homeBaseCollision(state, terrain);
+  return homeBaseContains(player, plot) && homeBaseContains(target, plot) &&
+    !worldBodyCollides(player, solid, plot.blockSizeMeters) &&
+    worldBlockReachable(player, target, plot.blockSizeMeters) && reachableTarget(player, target, solid, plot.blockSizeMeters);
 }
 
 export function homeBaseDropLanding(state: HomeBaseState, start: VoxelPosition, terrain: HomeBaseTerrain) {
@@ -148,7 +161,8 @@ export function hitHomeBaseStructure(object: HomeBaseStructure, tool: WorldTool,
   const hp = terrain?.season
     ? seasonalHitPoints(currentHp, tool, build.allowedToolClassIds ?? [])
     : hitPoints(currentHp, tool, [build.preferredToolClassId]);
-  return { hp, loot: hp === 0 ? build.salvage : [] };
+  const canSalvage = object.kind === 'chest' || !object.salvageDisabled;
+  return { hp, loot: hp === 0 && canSalvage ? build.salvage : [] };
 }
 
 export function hitHomeBaseTerrain(block: HomeBaseTerrainMaterial & { hp: number }, tool: WorldTool) {
@@ -180,13 +194,13 @@ function applyHit(hp: number, power: number) {
 
 export function checkHomeBaseAction(state: HomeBaseState, action: HomeBaseAction, now: number, terrain: HomeBaseTerrain) {
   const { position: p, player } = action;
-  if (!homeBaseContains(p)) throw new Error('Выберите клетку на участке');
+  const plot = homeBaseTerrainPlot(terrain);
+  if (!homeBaseContains(p, plot)) throw new Error('Выберите клетку на участке');
   const terrainAt = homeBaseTerrainReader(terrain, state.terrainChanges);
   const solid = homeBaseSolid(state, terrainAt, terrain);
   const seasonal = !!terrain.season;
-  const plot = seasonal ? homeBaseSeasonalPlot : homeBasePlot;
   const scale = plot.blockSizeMeters;
-  if (!homeBaseContains(player) || worldBodyCollides(player, solid, scale) || !worldBlockReachable(player, p, scale)) {
+  if (!homeBaseContains(player, plot) || worldBodyCollides(player, solid, scale) || !worldBlockReachable(player, p, scale)) {
     throw new Error('Подойдите ближе к выбранной клетке');
   }
 
@@ -209,7 +223,7 @@ export function checkHomeBaseAction(state: HomeBaseState, action: HomeBaseAction
     if (terrainBlock) {
       if (terrainBlock.kind === 'treasure') throw new Error('Откройте тайник');
       if (terrainBlock.kind === 'bedrock') throw new Error('Скальное основание нельзя разрушить');
-      if (p.y === plot.spawn.y - 1 && homeBaseEntrance(p, plot)) throw new Error('Вход на базу защищён');
+      if (p.y === plot.spawn.y - 1 && homeBaseEntrance(p, plot, terrain.subdivision)) throw new Error('Вход на базу защищён');
       if (seasonal && (!terrainBlock.maxHp || isLiquid(terrainBlock))) throw new Error('Здесь нет цели для удара');
       if (!seasonal && (find(state, upper)?.kind === 'herb' || homeBaseFeatureAt(state, upper) || terrainAt(upper)?.kind === 'treasure')) {
         throw new Error('Этот блок служит опорой');
@@ -244,11 +258,11 @@ export function checkHomeBaseAction(state: HomeBaseState, action: HomeBaseAction
       state.drops?.some(drop => drop.expiresAt > now && sameVoxel(drop.position, p))) {
     throw new Error('Клетка уже занята');
   }
-  if (p.y >= plot.spawn.y - 1 && p.y <= plot.spawn.y + 3 && homeBaseEntrance(p, plot)) {
+  if (p.y >= plot.spawn.y - 1 && p.y <= plot.spawn.y + 3 && homeBaseEntrance(p, plot, terrain.subdivision)) {
     throw new Error('Оставьте свободным место входа на базу');
   }
   if (seasonal) {
-    checkSeasonalPlacement(action, terrainAt, solid, scale);
+    checkSeasonalPlacement(action, terrainAt, solid, plot);
     return undefined;
   }
   if (!classicHomeBaseKinds.some(kind => kind === action.kind)) throw new Error('Постройка доступна на сезонном участке');
@@ -271,9 +285,10 @@ export function checkHomeBaseAction(state: HomeBaseState, action: HomeBaseAction
 
 function checkSeasonalPlacement(
   { kind, source, position, player }: Extract<HomeBaseAction, { type: 'place' }>,
-  terrainAt: ReturnType<typeof homeBaseTerrainReader>, solid: WorldSolid, scale: number,
+  terrainAt: ReturnType<typeof homeBaseTerrainReader>, solid: WorldSolid, plot: ReturnType<typeof homeBaseTerrainPlot>,
 ) {
-  if (!source || !homeBaseContains(source) || voxelDistance(position, source) !== 1 || !solid(source)) {
+  const scale = plot.blockSizeMeters;
+  if (!source || !homeBaseContains(source, plot) || voxelDistance(position, source) !== 1 || !solid(source)) {
     throw new Error('Выберите грань соседнего блока');
   }
   if (!worldBlockReachable(player, source, scale) || !reachableTarget(player, source, solid, scale) || !reachableTarget(player, position, solid, scale)) {
@@ -284,7 +299,7 @@ function checkSeasonalPlacement(
   if (kind === 'herb' && terrainAt(support)?.generation?.role !== 'surface') {
     throw new Error('Траву можно посадить только на дёрн');
   }
-  if (kind === 'chest' && (!homeBaseContains(support) || !solid(support))) {
+  if (kind === 'chest' && (!homeBaseContains(support, plot) || !solid(support))) {
     throw new Error('Сундуку нужна земля или блок под ним');
   }
 }
@@ -322,7 +337,8 @@ function terrainPalette(terrain: HomeBaseTerrain): HomeBasePalette {
 
 export function homeBaseRegion(state: HomeBaseState, now: number, terrain: HomeBaseTerrain):
   NonNullable<WorldView['region']> & { spawn: WorldPosition } {
-  const shift = (p: VoxelPosition) => ({ ...p, y: p.y - homeBaseMinY });
+  const { size, minY, spawn, blockSizeMeters } = homeBaseTerrainPlot(terrain);
+  const shift = (p: VoxelPosition) => ({ ...p, y: p.y - minY });
   const blocks = state.objects.map(object => ({
     position: shift(object.position),
     blockId: object.kind === 'herb' && object.readyAt <= now ? 'ripe-herb' : object.kind,
@@ -333,15 +349,15 @@ export function homeBaseRegion(state: HomeBaseState, now: number, terrain: HomeB
     }
   }
   const terrainAt = homeBaseTerrainReader(terrain, state.terrainChanges);
-  const maxY = terrain.season ? baseSize.y - 1 : 0;
-  for (let y = homeBaseMinY; y <= maxY; y++) for (let z = 0; z < baseSize.z; z++) for (let x = 0; x < baseSize.x; x++) {
+  const maxY = terrain.season ? size.y - 1 : 0;
+  for (let y = minY; y <= maxY; y++) for (let z = 0; z < size.z; z++) for (let x = 0; x < size.x; x++) {
     const position = { x, y, z };
     const block = terrainAt(position);
     if (block) blocks.push({ position: shift(position), blockId: 'home-terrain-' + block.kind });
   }
   return {
-    spawn: shift((terrain.season ? homeBaseSeasonalPlot : homeBasePlot).spawn), size: { ...baseSize, y: baseSize.y - homeBaseMinY },
-    blockSizeMeters: (terrain.season ? homeBaseSeasonalPlot : homeBasePlot).blockSizeMeters, cellId: 'home-base', revision: state.revision, complete: true, blocks,
+    spawn: shift(spawn), size: { ...size, y: size.y - minY },
+    blockSizeMeters, cellId: 'home-base', revision: state.revision, complete: true, blocks,
     palette: [...(terrain.season ? [ripeHerb] : classicPalette), ...terrainPalette(terrain)],
   };
 }

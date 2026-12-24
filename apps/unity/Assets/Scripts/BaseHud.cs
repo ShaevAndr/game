@@ -127,7 +127,7 @@ namespace ElementalTactics
         }
 
         public void ShowControls(Action choose, Action inventory, Action refresh, Action leave,
-            Action place, Action interact, Action jump, Action retry, Action toggleMouse)
+            Action place, Action interact, Action jump, Action retry, Action toggleMouse, Action party, Action chat)
         {
             HideControls();
             controls = Rect("Управление", transform);
@@ -139,12 +139,14 @@ namespace ElementalTactics
             look.TouchOnly = true;
 
             var toolbar = Rect("Меню", controls);
-            Pin(toolbar, Vector2.one, Vector2.one, new Vector2(-344f, -72f), new Vector2(-18f, -12f));
+            Pin(toolbar, Vector2.one, Vector2.one, new Vector2(-460f, -72f), new Vector2(-18f, -12f));
             Row(toolbar);
             mouseButton = IconButton(toolbar, "Скрыть курсор · Tab", BaseGlyph.Crosshair, toggleMouse);
             PreviewButton(toolbar, "Чертёж", "blueprint", choose);
             PreviewButton(toolbar, "Рюкзак", "backpack", inventory);
             IconButton(toolbar, "Обновить", BaseGlyph.Refresh, refresh);
+            IconButton(toolbar, "Группа", BaseGlyph.Party, party);
+            IconButton(toolbar, "Чат", BaseGlyph.Chat, chat);
             PreviewButton(toolbar, "К карте", "map", leave);
 
             crosshair = Icon(controls, BaseGlyph.Crosshair, 24f, Paper);
@@ -537,6 +539,7 @@ namespace ElementalTactics
             label.fontSize = size;
             label.alignment = alignment;
             label.color = Paper;
+            label.supportRichText = false;
             label.text = value;
             label.raycastTarget = false;
             label.horizontalOverflow = HorizontalWrapMode.Wrap;

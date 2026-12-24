@@ -15,6 +15,8 @@ namespace ElementalTactics
         public bool Rejected => Status >= 400 && Status < 500 && Status != 408 && Status != 429;
     }
 
+    [Serializable] internal sealed class RecordList { public NamedRecord[] items; }
+
     internal sealed class GameApi
     {
         [Serializable] private sealed class ErrorBody { public string message; }
@@ -34,7 +36,13 @@ namespace ElementalTactics
             return url.GetLeftPart(UriPartial.Authority);
         }
 
-        public IEnumerator Send<T>(string path, string body, Reply<T> reply) where T : class
+        public IEnumerator Send<T>(string path, string body, Reply<T> reply) where T : class =>
+            Send(path, body, reply, JsonUtility.FromJson<T>);
+
+        public IEnumerator ReadRecords(string path, Reply<RecordList> reply) =>
+            Send(path, null, reply, payload => JsonUtility.FromJson<RecordList>("{\"items\":" + payload + "}"));
+
+        private IEnumerator Send<T>(string path, string body, Reply<T> reply, Func<string, T> parse) where T : class
         {
             using var request = new UnityWebRequest(Origin + "/api/v1" + path, body == null ? "GET" : "POST");
             request.timeout = 12;
@@ -55,7 +63,7 @@ namespace ElementalTactics
             var payload = request.downloadHandler.text;
             if (request.result == UnityWebRequest.Result.Success)
             {
-                try { reply.Data = JsonUtility.FromJson<T>(payload); }
+                try { reply.Data = parse(payload); }
                 catch (ArgumentException) { }
                 if (!reply.Succeeded) reply.Error = "Сервер вернул неожиданный ответ.";
                 yield break;

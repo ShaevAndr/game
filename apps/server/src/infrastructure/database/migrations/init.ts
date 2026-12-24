@@ -112,6 +112,10 @@ export const initialMigration: Migration = {
       .addColumn('item', 'jsonb', c => c.notNull())
       .addColumn('expires_at', 'timestamptz', c => c.notNull()).execute();
     await db.schema.createIndex('inventory_ground_items_owner_expiry').on('inventory_ground_items').columns(['owner_id', 'expires_at']).execute();
+    await db.schema.createTable('inventory_location_chests')
+      .addColumn('id', 'uuid', c => c.primaryKey())
+      .addColumn('location_id', 'uuid', c => c.notNull())
+      .addColumn('data', 'jsonb', c => c.notNull()).execute();
     await db.schema.createTable('inventory_world_reservations').addColumn('instance_id', 'uuid', c => c.primaryKey().references('item_instances.id'))
       .addColumn('owner_id', 'uuid', c => c.notNull().references('characters.id')).addColumn('operation_id', 'uuid', c => c.notNull().unique())
       .addColumn('world_id', 'uuid', c => c.notNull()).execute();
@@ -148,6 +152,27 @@ export const initialMigration: Migration = {
       .addColumn('character_id', 'uuid', c => c.notNull().references('home_bases.character_id'))
       .addColumn('operation_id', 'uuid', c => c.notNull()).addColumn('signature', 'text', c => c.notNull())
       .addPrimaryKeyConstraint('home_base_operation_character', ['character_id', 'operation_id']).execute();
+    await db.schema.createTable('home_base_group_locations')
+      .addColumn('id', 'uuid', c => c.primaryKey())
+      .addColumn('owner_character_id', 'uuid', c => c.notNull().references('characters.id'))
+      .addColumn('active_party_id', 'uuid', c => c.unique())
+      .addColumn('visit_id', 'uuid', c => c.unique())
+      .addColumn('season', 'varchar(6)', c => c.notNull())
+      .addColumn('data', 'jsonb', c => c.notNull())
+      .addColumn('revision', 'bigint', c => c.generatedAlwaysAs(sql`(data ->> 'revision')::bigint`).stored().notNull())
+      .addColumn('poses', 'jsonb', c => c.notNull())
+      .addColumn('updated_at', 'timestamptz', c => c.notNull())
+      .addCheckConstraint('home_base_group_location_season', sql`season in ('summer', 'winter')`)
+      .addCheckConstraint('home_base_group_location_revision', sql`revision between 0 and 9007199254740991`)
+      .addCheckConstraint('home_base_group_location_visit', sql`(active_party_id is null) = (visit_id is null)`).execute();
+    await db.schema.createIndex('home_base_group_location_owner').on('home_base_group_locations').columns(['owner_character_id', 'updated_at']).execute();
+    await db.schema.createTable('home_base_group_operations')
+      .addColumn('actor_id', 'uuid', c => c.notNull().references('characters.id'))
+      .addColumn('operation_id', 'uuid', c => c.notNull())
+      .addColumn('signature', 'text', c => c.notNull())
+      .addColumn('visit_id', 'uuid', c => c.notNull())
+      .addColumn('result', 'jsonb')
+      .addPrimaryKeyConstraint('home_base_group_operation_actor', ['actor_id', 'operation_id']).execute();
     await db.schema.createTable('world_maps').addColumn('id', 'varchar(64)', c => c.primaryKey())
       .addColumn('name', 'varchar(80)', c => c.notNull()).addColumn('description', 'varchar(500)', c => c.notNull())
       .addColumn('image', 'varchar(255)', c => c.notNull()).addColumn('image_width', 'integer', c => c.notNull())

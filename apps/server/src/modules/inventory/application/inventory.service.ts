@@ -4,6 +4,7 @@ import { addEquipmentSamples, equipmentSampleDefinitions, equipmentSampleSignatu
 import { canonicalJson, findWorldRecipe, receiveInventoryItems, resolveWorldTool, validateWorldRecipePermit, waterFillingRecipe, type WorldRecipePermit } from '@game/core';
 import { consumeIngredients, type RecipeIngredient } from '@game/core';
 import { Content, InventoryCommand, InventoryState, ItemInstance, ItemStack, applyInventoryCommand, availableItemActions, backpackStacks, equipmentBonuses, equipmentAttributeSources, equipmentRequirementBlockers, projectCharacterAttributes, isBattleConsumable } from '@game/core';
+import type { Character, InventoryResult, InventoryView } from '@game/core';
 import { z } from 'zod';
 import { TransactionContext, UnitOfWork } from '../../../shared/application/unit-of-work';
 import { CharactersService } from '../../characters/application/characters.service';
@@ -15,6 +16,8 @@ import { InventoryReservationsRepository } from '../ports/inventory-reservations
 
 const equipmentLockedReason = 'Нельзя менять экипировку во время активного боя';
 const consumableLockedReason = 'Нельзя перемещать или удалять зелья во время активного боя';
+
+type LocationChestTransfer = { instanceId: string; quantity: number; direction: 'deposit' | 'withdraw' };
 
 @Injectable()
 export class InventoryService {
@@ -73,35 +76,8 @@ export class InventoryService {
       const character = await this.characters.get(ownerId, content, context, true);
       await this.repository.ensurePrimary(ownerId, character.inventory, Object.fromEntries(content.items.map(item => [item.id, item.stackLimit])), context, content.items);
       const state = await this.repository.load(ownerId, context);
-      const groups = content.itemGroups ?? [];
       const equipmentLocked = await this.battles.isCharacterInActiveBattle(ownerId, context);
-      const reserved = await this.reservations.forOwner(ownerId, context);
-      return {
-        ...state, definitions: content.items, groups, statDefinitions: content.statDefinitions,
-        items: state.items.map(instance => {
-          const definition = content.items.find(item => item.id === instance.itemId);
-          const actions = definition ? availableItemActions(instance, state, definition, groups) : [];
-          if (reserved.some(entry => entry.instanceId === instance.id)) for (const action of actions) {
-            action.enabled = false; action.reason = 'Инструмент используется командой мира';
-          }
-          if (definition && content.statDefinitions) {
-            const blockers = equipmentRequirementBlockers(definition, character.baseAttributes ?? {}, content.statDefinitions);
-            const equip = actions.find(action => action.id === 'equip');
-            if (equip && blockers.length) { equip.enabled = false; equip.reason = blockers.join('; '); }
-          }
-          if (definition?.grantedSkillId && character.learnedSkillIds.includes(definition.grantedSkillId)) {
-            const read = actions.find(action => action.id === 'read');
-            if (read) { read.enabled = false; read.reason = 'Навык уже известен'; }
-          }
-          if (equipmentLocked) for (const action of actions) {
-            if (action.id === 'equip' || action.id === 'unequip') { action.enabled = false; action.reason = equipmentLockedReason; }
-            if (definition && isBattleConsumable(definition, groups)) { action.enabled = false; action.reason = consumableLockedReason; }
-          }
-          const common = content.itemRanks?.find(rank => rank.order === 1);
-          const quality = instance.quality ?? (definition?.equipSlot && common ? { rank: common, affixes: [] } : undefined);
-          return { ...instance, ...(quality ? { quality } : {}), actions };
-        }),
-      };
+      return this.view(state, character, content, equipmentLocked, context);
     });
   }
 
@@ -143,7 +119,7 @@ export class InventoryService {
     catch (error) { throw new BadRequestException((error as Error).message); }
   }
 
-  createContainer(state: InventoryState, name: string, capacity: number, content: Content) {
+  createContainer(state: InventoryState, name: string, capacity: number, content: Pick<Content, 'items' | 'itemGroups'>) {
     try {
       const { states, result } = applyInventoryCommand([state], { type: 'create-inventory', ownerId: state.ownerId, name, capacity },
         content.items, content.itemGroups, randomUUID);
@@ -168,6 +144,74 @@ export class InventoryService {
     const status = await this.emptyContainerStatus(ownerId, inventoryId, content, context);
     if (status !== 'empty') return status;
     return await this.repository.deleteEmptyContainer(ownerId, inventoryId, context) ? 'removed' : 'unavailable';
+  }
+
+  /** Shared chests keep their items when leadership changes. The caller locks the location and verifies membership. */
+  async createLocationChest(locationId: string, name: string, capacity: number, context: TransactionContext) {
+    const { state, inventoryId } = this.createContainer({ ownerId: locationId, inventories: [], items: [] }, name, capacity, { items: [] });
+    await this.repository.insertLocationChest(locationId, inventoryId, state, context);
+    return inventoryId;
+  }
+
+  async locationChestStatus(locationId: string, chestId: string, removeIfEmpty: boolean, context: TransactionContext):
+    Promise<'empty' | 'removed' | 'not-empty' | 'unavailable'> {
+    const chest = await this.repository.lockLocationChest(locationId, chestId, context);
+    if (!chest) return 'unavailable';
+    if (chest.items.length) return 'not-empty';
+    if (!removeIfEmpty) return 'empty';
+    await this.repository.deleteLocationChest(locationId, chestId, context);
+    return 'removed';
+  }
+
+  async readLocationChest(ownerId: string, locationId: string, chestId: string, content: Content, context: TransactionContext): Promise<InventoryView> {
+    const actor = await this.state(ownerId, content, context);
+    const chest = await this.requireLocationChest(locationId, chestId, context);
+    const character = await this.characters.get(ownerId, content, context, true);
+    const equipmentLocked = await this.battles.isCharacterInActiveBattle(ownerId, context);
+    const view = await this.view(actor, character, content, equipmentLocked, context);
+    const backpack = view.inventories.find(inventory => inventory.primary)!;
+    const common = content.itemRanks?.find(rank => rank.order === 1);
+    const chestItems = chest.items.map(item => {
+      const definition = content.items.find(entry => entry.id === item.itemId);
+      const locked = equipmentLocked && !!definition && isBattleConsumable(definition, view.groups);
+      const actions = definition ? availableItemActions(item, chest, definition, view.groups)
+        .filter(action => action.id === 'inspect' || action.id === 'transfer') : [];
+      const quality = item.quality ?? (definition?.equipSlot && common ? { rank: common, affixes: [] } : undefined);
+      return { ...item, ...(quality ? { quality } : {}), actions: actions.map(action => locked && action.id === 'transfer'
+        ? { ...action, enabled: false, reason: consumableLockedReason } : action) };
+    });
+    return {
+      ...view,
+      inventories: [backpack, ...chest.inventories],
+      items: [...view.items.filter(item => item.inventoryId === backpack.id), ...chestItems],
+    };
+  }
+
+  async moveLocationChest(ownerId: string, locationId: string, chestId: string, transfer: LocationChestTransfer,
+    content: Content, context: TransactionContext): Promise<InventoryResult> {
+    const actor = await this.state(ownerId, content, context);
+    const chest = await this.requireLocationChest(locationId, chestId, context);
+    const deposit = transfer.direction === 'deposit';
+    const item = deposit ? this.backpackItem(actor, transfer.instanceId)
+      : chest.items.find(entry => entry.id === transfer.instanceId && entry.inventoryId === chestId);
+    if (!item) throw new ConflictException('Предмет перемещён. Повторите действие.');
+    await this.checkConsumableMovement(ownerId, item, content, context);
+    const targetInventoryId = deposit ? chestId : actor.inventories.find(inventory => inventory.primary)!.id;
+    let updated: ReturnType<typeof applyInventoryCommand>;
+    try {
+      updated = applyInventoryCommand([actor, chest], {
+        type: 'transfer', instanceId: transfer.instanceId, quantity: transfer.quantity, targetInventoryId,
+      }, content.items, content.itemGroups, randomUUID);
+    } catch (error) { throw new BadRequestException((error as Error).message); }
+    await this.commit([updated.states[0]], content, context);
+    await this.repository.saveLocationChest(locationId, chestId, updated.states[1], context);
+    return updated.result;
+  }
+
+  private async requireLocationChest(locationId: string, chestId: string, context: TransactionContext) {
+    const chest = await this.repository.lockLocationChest(locationId, chestId, context);
+    if (!chest) throw new NotFoundException('Сундук недоступен');
+    return chest;
   }
 
   /** Persists states and refreshes the owner character projections in the caller's transaction. */
@@ -223,7 +267,7 @@ export class InventoryService {
   async dropBackpackItem(ownerId: string, instanceId: string, quantity: number, dropId: string, expiresAt: number, content: Content, context: TransactionContext) {
     const state = await this.state(ownerId, content, context);
     const instance = this.backpackItem(state, instanceId);
-    await this.checkGroundItemMovement(instance, content, context);
+    await this.checkConsumableMovement(ownerId, instance, content, context);
     let changed: ReturnType<typeof applyInventoryCommand>;
     try {
       changed = applyInventoryCommand([state], { type: 'remove', instanceId, quantity }, content.items, content.itemGroups, randomUUID);
@@ -240,7 +284,7 @@ export class InventoryService {
     const state = await this.state(ownerId, content, context);
     const item = await this.repository.takeGroundItem(ownerId, dropId, now, context);
     if (!item) throw new BadRequestException('Предмет на земле уже недоступен');
-    await this.checkGroundItemMovement(item, content, context);
+    await this.checkConsumableMovement(ownerId, item, content, context);
     const primary = state.inventories.find(inventory => inventory.primary)!;
     let changed: ReturnType<typeof applyInventoryCommand>;
     try {
@@ -403,11 +447,43 @@ export class InventoryService {
     return item;
   }
 
-  private async checkGroundItemMovement(item: ItemInstance, content: Content, context: TransactionContext) {
+  private async checkConsumableMovement(ownerId: string, item: ItemInstance, content: Content, context: TransactionContext) {
     const definition = content.items.find(entry => entry.id === item.itemId);
-    if (definition && isBattleConsumable(definition, content.itemGroups) && await this.battles.isCharacterInActiveBattle(item.ownerId, context)) {
+    if (definition && isBattleConsumable(definition, content.itemGroups) && await this.battles.isCharacterInActiveBattle(ownerId, context)) {
       throw new ConflictException(consumableLockedReason);
     }
+  }
+
+  private async view(state: InventoryState, character: Character, content: Content, equipmentLocked: boolean,
+    context: TransactionContext): Promise<InventoryView> {
+    const groups = content.itemGroups ?? [];
+    const reserved = await this.reservations.forOwner(state.ownerId, context);
+    const common = content.itemRanks?.find(rank => rank.order === 1);
+    return {
+      ...state, definitions: content.items, groups, statDefinitions: content.statDefinitions,
+      items: state.items.map(instance => {
+        const definition = content.items.find(item => item.id === instance.itemId);
+        const actions = definition ? availableItemActions(instance, state, definition, groups) : [];
+        if (reserved.some(entry => entry.instanceId === instance.id)) for (const action of actions) {
+          action.enabled = false; action.reason = 'Инструмент используется командой мира';
+        }
+        if (definition && content.statDefinitions) {
+          const blockers = equipmentRequirementBlockers(definition, character.baseAttributes ?? {}, content.statDefinitions);
+          const equip = actions.find(action => action.id === 'equip');
+          if (equip && blockers.length) { equip.enabled = false; equip.reason = blockers.join('; '); }
+        }
+        if (definition?.grantedSkillId && character.learnedSkillIds.includes(definition.grantedSkillId)) {
+          const read = actions.find(action => action.id === 'read');
+          if (read) { read.enabled = false; read.reason = 'Навык уже известен'; }
+        }
+        if (equipmentLocked) for (const action of actions) {
+          if (action.id === 'equip' || action.id === 'unequip') { action.enabled = false; action.reason = equipmentLockedReason; }
+          if (definition && isBattleConsumable(definition, groups)) { action.enabled = false; action.reason = consumableLockedReason; }
+        }
+        const quality = instance.quality ?? (definition?.equipSlot && common ? { rank: common, affixes: [] } : undefined);
+        return { ...instance, ...(quality ? { quality } : {}), actions };
+      }),
+    };
   }
 
   private async owners(command: InventoryCommand, context: TransactionContext) {

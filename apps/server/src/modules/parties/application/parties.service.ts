@@ -11,6 +11,7 @@ import { SocialService } from '../../social/application/social.service';
 import { PartiesRepository } from '../ports/parties.repository';
 import { PartyClock } from '../ports/party-clock';
 import { WorldJournalService } from '../../world-journal/application/world-journal.service';
+import { HomeBaseExpeditionLifecycleService } from '../../home-base/application/home-base-expedition-lifecycle.service';
 
 const changed = (message = 'Группа изменилась. Обновите состав и повторите действие.') => new ConflictException({ code: 'PARTY_CHANGED', message });
 const notAllowed = () => new ForbiddenException({ code: 'SOCIAL_NOT_ALLOWED', message: 'Действие недоступно для этого игрока' });
@@ -44,6 +45,7 @@ export class PartiesService implements OnModuleInit, OnModuleDestroy {
     @Inject(SocialService) private readonly social: SocialService,
     @Inject(PartyClock) private readonly clock: PartyClock,
     @Inject(WorldJournalService) private readonly worlds: WorldJournalService,
+    @Inject(HomeBaseExpeditionLifecycleService) private readonly locations: HomeBaseExpeditionLifecycleService,
     @Optional() @Inject(StateChanges) private readonly changes?: StateChanges) {}
 
   /** Keeps the party lock through admission; session selection never silently changes the party hero. */
@@ -196,7 +198,11 @@ export class PartiesService implements OnModuleInit, OnModuleDestroy {
         if (action.type === 'leave') party = null;
       }
       // A departing player's response hides the party, but the journal needs the remaining roster.
-      if (changedPartyId) await this.worlds.partyChanged(changedPartyId, await this.repository.party(changedPartyId, context), context);
+      if (changedPartyId) {
+        const remaining = await this.repository.party(changedPartyId, context);
+        await this.worlds.partyChanged(changedPartyId, remaining, context);
+        await this.locations.partyChanged(changedPartyId, remaining, context);
+      }
       const result: PartyCommandResult = { party, ...(invitationId ? { invitationId } : {}), replayed: false };
       await this.repository.complete(playerId, command.operationId, result, context);
       for (const member of party?.members ?? []) recipients.add(member.playerId);

@@ -48,6 +48,9 @@ test('the single v1 init creates the complete schema, seeds heroes and preserves
     }
     const inventories = await database.sql.selectFrom('inventories').selectAll().execute();
     assert.equal(inventories.length, 10); assert.ok(inventories.every(value => value.is_primary && value.capacity === 50));
+    assert.equal((await database.sql.selectFrom('inventory_location_chests').selectAll().execute()).length, 0);
+    assert.equal((await database.sql.selectFrom('home_base_group_locations').selectAll().execute()).length, 0);
+    assert.equal((await database.sql.selectFrom('home_base_group_operations').selectAll().execute()).length, 0);
     const items = await database.sql.selectFrom('item_instances').selectAll().execute();
     assert.ok(items.every(item => item.item_level === 1 && item.definition_version === 1));
     assert.equal((await database.sql.selectFrom('inventory_operations').selectAll().execute()).length, 10);

@@ -9,6 +9,7 @@ namespace ElementalTactics
     internal sealed partial class BasePrototype
     {
         private string heldItemId = "";
+        private bool inventoryListShown;
 
         private Container Backpack => inventory?.inventories.FirstOrDefault(item => item.primary);
         private ItemStack HeldItem => inventory?.items.FirstOrDefault(item => item.id == heldItemId && CanHold(item));
@@ -79,6 +80,7 @@ namespace ElementalTactics
         private void CloseInventory()
         {
             inventoryOpen = null;
+            inventoryListShown = false;
             hud.CloseMenu();
         }
 
@@ -102,6 +104,8 @@ namespace ElementalTactics
 
         private void ShowInventory()
         {
+            if (inventoryOpen == null) return;
+            inventoryListShown = true;
             var chest = inventory?.inventories.FirstOrDefault(container => container.id == inventoryOpen);
             hud.Menu(chest?.name ?? (inventoryOpen.Length == 0 ? $"Инвентарь · {hero.name}" : "Сундук"), notice, CloseInventory);
             if (pending != null && !busy) hud.Choice("Проверить операцию", Retry, true);
@@ -145,6 +149,7 @@ namespace ElementalTactics
 
         private void ShowItemActions(ItemStack item, Container from, Container to)
         {
+            inventoryListShown = false;
             var definition = Definition(item.itemId);
             var description = $"{from.name} · {item.quantity} шт.";
             if (item.quality?.rank?.name is string rank && rank.Length > 0) description += " · " + rank;
@@ -160,6 +165,7 @@ namespace ElementalTactics
                 hud.Choice(heldItemId == item.id ? "Убрать из руки" : "Взять в руку", () => HoldItem(item), true);
             foreach (var action in item.actions ?? Array.Empty<ItemAction>())
             {
+                if (visit != null && !from.primary) break;
                 if (action.id is not ("equip" or "unequip" or "read" or "split" or "merge")) continue;
                 if (!action.enabled)
                 {
@@ -231,6 +237,11 @@ namespace ElementalTactics
 
         private void TransferItem(ItemStack item, string target, int quantity)
         {
+            if (visit != null && !string.IsNullOrEmpty(inventoryOpen))
+            {
+                TransferSharedChest(item, target, quantity);
+                return;
+            }
             var command = new Transfer { instanceId = item.id, targetInventoryId = target, quantity = quantity };
             StartCommand(JsonUtility.ToJson(command), true);
         }

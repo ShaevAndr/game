@@ -1,7 +1,8 @@
 import { ArenaChallenge, Battle, Character, ChatMessage, SocialPair, SocialRelationship, ItemInstance, ItemQuality, SkillEffect, CraftingResult, InventoryResult } from '@game/core';
 import { ColumnType } from 'kysely';
 import type { GatheringReceipt, GatheringState } from '@game/core';
-import type { HomeBaseState } from '@game/core';
+import type { InventoryState } from '@game/core';
+import type { HomeBaseExpeditionPoses, HomeBaseSeason, HomeBaseState, SeasonalHomeBase } from '@game/core';
 import type { WorldMapTarget } from '@game/core';
 import type { Party, PartyCommandResult, PartyInvitation } from '@game/core';
 import type { WorldDelivery, WorldDeliveryResult } from '@game/core';
@@ -30,6 +31,11 @@ export interface Tables {
   gathering_operations: { character_id: string; operation_id: string; signature: string; result: ColumnType<GatheringReceipt | null, string | null, string> };
   home_bases: { character_id: string; data: ColumnType<HomeBaseState, string, string> };
   home_base_operations: { character_id: string; operation_id: string; signature: string };
+  home_base_group_locations: { id: string; owner_character_id: string; active_party_id: string | null;
+    visit_id: string | null; season: HomeBaseSeason; data: ColumnType<SeasonalHomeBase, string, string>;
+    revision: ColumnType<string | number, never, never>; poses: ColumnType<HomeBaseExpeditionPoses, string, string>; updated_at: Date };
+  home_base_group_operations: { actor_id: string; operation_id: string; signature: string; visit_id: string;
+    result: ColumnType<InventoryResult | null, string | null, never> };
   social_players: { player_id: string; revision: number; visibility_revision: number };
   social_pairs: { low_id: string; high_id: string; data: ColumnType<SocialPair, string, string> };
   social_operations: { player_id: string; operation_id: string; signature: string; result: ColumnType<SocialRelationship | null, string | null, string> };
@@ -42,6 +48,7 @@ export interface Tables {
   inventories: { id: string; owner_id: string; name: string; capacity: number; is_primary: boolean };
   item_instances: { effects: ColumnType<SkillEffect[] | null, string | null | undefined, string | null>; item_level: ColumnType<number, number | undefined, number>; definition_version: ColumnType<number, number | undefined, number>; quality: ColumnType<ItemQuality | null, string | null | undefined, string | null>; id: string; owner_id: string; inventory_id: string | null; item_id: string; quantity: number; equipped_slot: string | null };
   inventory_ground_items: { id: string; owner_id: string; item: ColumnType<ItemInstance, string, never>; expires_at: Date };
+  inventory_location_chests: { id: string; location_id: string; data: ColumnType<InventoryState, string, string> };
   inventory_operations: { id: string; signature: string; result: ColumnType<InventoryResult | null, string | null, string> };
   crafting_operations: { id: string; signature: string; result: ColumnType<CraftingResult | null, string | null, string> };
   characters: { id: string; account_id: string; data: ColumnType<Character, string, string> };

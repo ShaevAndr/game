@@ -11,8 +11,9 @@ import { homeBasePlot, type Account, type AccountLogin, type Character, type Hom
 import { AppModule } from '../src/app.module';
 import { ValidationFilter } from '../src/shared/http/validation.filter';
 import { verifyHomeBase, verifySeasonalHomeBase } from './helpers/home-base-infrastructure';
+import { verifyHomeBaseExpedition } from './helpers/home-base-expedition-infrastructure';
 
-test('classic and seasonal base commands, scenes, and inventories survive a server restart', { timeout: 90000 }, async () => {
+test('personal and group base commands, scenes, and inventories survive a server restart', { timeout: 90000 }, async () => {
   const name = `game_home_base_${randomUUID().replaceAll('-', '')}`;
   const postgres = process.env.TEST_POSTGRES_URL ?? 'postgres://game:game@127.0.0.1:5432/game';
   const mongoUrl = process.env.TEST_MONGO_URL ?? 'mongodb://127.0.0.1:27017';
@@ -34,9 +35,9 @@ test('classic and seasonal base commands, scenes, and inventories survive a serv
     return app;
   }
 
-  async function request<T>(path: string, body?: object, status = body ? 201 : 200, method = body ? 'POST' : 'GET'): Promise<T> {
+  async function request<T>(path: string, body?: object, status = body ? 201 : 200, method = body ? 'POST' : 'GET', token = authToken): Promise<T> {
     const response = await fetch(`${origin}/api/v1${path}`, { method, headers: {
-      ...(authToken && { Authorization: `Bearer ${authToken}` }),
+      ...(token && { Authorization: `Bearer ${token}` }),
       ...(body && { 'Content-Type': 'application/json' }),
     }, body: body && JSON.stringify(body) });
     const data = await response.json();
@@ -64,6 +65,17 @@ test('classic and seasonal base commands, scenes, and inventories survive a serv
     const outsideToken = (await request<AccountLogin>('/identity/session', { accountId: outsider.id })).token;
     const foreign = await fetch(`${origin}/api/v1${saved.path}`, { headers: { Authorization: `Bearer ${outsideToken}` } });
     assert.equal(foreign.status, 403);
+    const withToken = (token: string) => <T>(path: string, body?: object, status?: number) => request<T>(path, body, status, undefined, token);
+    const leaderToken = (await request<AccountLogin>('/identity/session', { accountId: owner.id })).token;
+    const leaderRequest = withToken(leaderToken), guestRequest = withToken(outsideToken);
+    const [leaderHero, guestHero] = await Promise.all([
+      leaderRequest<Character>('/characters', { name: 'Лидер группового участка' }),
+      guestRequest<Character>('/characters', { name: 'Гость группового участка' }),
+    ]);
+    await leaderRequest('/identity/session/character', { characterId: leaderHero.id });
+    await guestRequest('/identity/session/character', { characterId: guestHero.id });
+    const verifyExpeditionRestart = await verifyHomeBaseExpedition(server,
+      { request: leaderRequest, hero: leaderHero, account: owner }, { request: guestRequest, hero: guestHero, account: outsider });
 
     await server.close();
     app = undefined;
@@ -77,6 +89,7 @@ test('classic and seasonal base commands, scenes, and inventories survive a serv
     const restored = await request<InventoryView>(saved.invPath);
     assert.deepEqual(restored.items.find(item => item.id === saved.droppedItem.id), saved.droppedItem);
     await verifySeasonalRestart();
+    await verifyExpeditionRestart();
   } finally {
     await app?.close();
     if (created) {

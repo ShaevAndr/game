@@ -6,9 +6,10 @@ import {
   homeBaseDropMs, homeBaseFeatureAt, homeBaseFeatureHp, homeBaseFeatures, homeBaseHarvest, homeBasePlot,
   homeBaseSceneBuilds, homeBaseSeasonalPlot, homeBaseTerrainReader, homeBaseTreasure, homeBaseView, sameVoxel,
   waterFillingRecipe, worldMovementRules,
-  type HomeBaseCommand, type HomeBaseObject, type HomeBaseSeason, type HomeBaseView,
+  type Content, type HomeBaseAction, type HomeBaseCommand, type HomeBaseObject, type HomeBaseSeason,
+  type HomeBaseState, type HomeBaseTerrain, type HomeBaseView,
 } from '@game/core';
-import { UnitOfWork } from '../../../shared/application/unit-of-work';
+import { UnitOfWork, type TransactionContext } from '../../../shared/application/unit-of-work';
 import { ContentService } from '../../content/application/content.service';
 import { InventoryService } from '../../inventory/application/inventory.service';
 import { HomeBaseRepository, type SeasonalHomeBase } from '../ports/home-base.repository';
@@ -41,18 +42,22 @@ export class HomeBaseService {
     });
   }
 
-  private async createSeason(characterId: string, season: HomeBaseSeason): Promise<SeasonalHomeBase> {
+  async createSeason(seedId: string, season: HomeBaseSeason): Promise<SeasonalHomeBase> {
     const { blocks, groups } = await this.catalog.get();
     return {
       revision: 0, objects: [],
-      terrain: generateSeasonalHomeBaseTerrain(characterId, season, blocks),
+      terrain: generateSeasonalHomeBaseTerrain(seedId, season, blocks),
       blockGroups: groups,
     };
   }
 
   async scene(characterId: string, season?: HomeBaseSeason) {
     const seasonal = season ? await this.loadSeason(characterId, season) : undefined;
-    const terrain = seasonal?.terrain ?? generateHomeBaseTerrain(characterId);
+    return this.sceneConfig(seasonal?.terrain ?? generateHomeBaseTerrain(characterId), seasonal);
+  }
+
+  sceneConfig(terrain: HomeBaseTerrain, seasonal?: SeasonalHomeBase) {
+    const season = terrain.season;
     return {
       plot: season ? homeBaseSeasonalPlot : homeBasePlot,
       movement: season ? { ...worldMovementRules, stepMeters: homeBaseSeasonalPlot.blockSizeMeters } : worldMovementRules,
@@ -83,7 +88,6 @@ export class HomeBaseService {
       const seasonal = season ? record.seasons![season]! : undefined;
       const state = seasonal ?? record;
       const terrain = seasonal?.terrain ?? generateHomeBaseTerrain(characterId);
-      const builds = homeBaseSceneBuilds(terrain);
       const previous = await this.repository.operation(characterId, operationId, context);
       const now = Date.now();
       if (previous !== undefined) {
@@ -91,14 +95,29 @@ export class HomeBaseService {
         return homeBaseView(state, now, terrain);
       }
       if (state.revision !== expectedRevision) throw new ConflictException('База изменилась. Повторите действие.');
+      await this.applyAction(characterId, action, state, terrain, now, content, context);
+      await this.repository.save(characterId, record, context);
+      await this.repository.record(characterId, operationId, signature, context);
+      return homeBaseView(state, now, terrain);
+    });
+  }
 
+  /** Applies a validated actor command inside the caller's locked location transaction. */
+  async applyAction(characterId: string, action: HomeBaseAction, state: HomeBaseState, terrain: HomeBaseTerrain,
+    now: number, content: Content, context: TransactionContext, visit?: { locationId: string; lastHitAt?: number }) {
+      const builds = homeBaseSceneBuilds(terrain);
+      const seasonal = !!terrain.season;
+      if (action.type === 'pickup' && visit && !state.drops?.some(drop => drop.id === action.dropId && drop.ownerCharacterId === characterId)) {
+        throw new BadRequestException('Предмет на земле уже недоступен');
+      }
       let object: HomeBaseObject | undefined;
-      try { object = checkHomeBaseAction(state, action, now, terrain); }
+      try { object = checkHomeBaseAction(visit ? { ...state, lastHitAt: visit.lastHitAt } : state, action, now, terrain); }
       catch (error) { throw new BadRequestException((error as Error).message); }
       state.features ??= homeBaseView(state, now, terrain).features;
       const activeDrops = state.drops?.filter(drop => drop.expiresAt > now) ?? [];
       if (state.drops && activeDrops.length !== state.drops.length) {
-        await this.inventory.clearExpiredGroundItems(characterId, now, context);
+        const owners = new Set(state.drops.filter(drop => drop.expiresAt <= now).map(drop => drop.ownerCharacterId ?? characterId));
+        for (const ownerId of owners) await this.inventory.clearExpiredGroundItems(ownerId, now, context);
       }
       state.drops = activeDrops;
       const setTerrainHp = (hp: number) => {
@@ -116,9 +135,15 @@ export class HomeBaseService {
         let backpack = await this.inventory.state(characterId, content, context);
         await this.inventory.spendMaterials(backpack, build.ingredients, content, context);
         if (kind === 'chest') {
-          const container = this.inventory.createContainer(backpack, builds.chest.name, homeBaseChestCapacity, content);
-          backpack = container.state;
-          state.objects.push({ kind, position, inventoryId: container.inventoryId, hp: builds.chest.maxHp });
+          let inventoryId: string;
+          if (visit) {
+            inventoryId = await this.inventory.createLocationChest(visit.locationId, builds.chest.name, homeBaseChestCapacity, context);
+          } else {
+            const container = this.inventory.createContainer(backpack, builds.chest.name, homeBaseChestCapacity, content);
+            backpack = container.state;
+            inventoryId = container.inventoryId;
+          }
+          state.objects.push({ kind, position, inventoryId, hp: builds.chest.maxHp });
         } else if (kind === 'herb') {
           state.objects.push({ kind, position, readyAt: now + homeBaseCropMs });
         } else {
@@ -129,7 +154,7 @@ export class HomeBaseService {
         await this.inventory.receiveInTransaction(characterId, [homeBaseHarvest], content, context);
         state.objects = state.objects.filter(entry => entry !== object);
       } else if (action.type === 'hit') {
-        const tool = await this.inventory.backpackTool(characterId, action.instanceId, now, content, context, !!season);
+        const tool = await this.inventory.backpackTool(characterId, action.instanceId, now, content, context, seasonal);
         const block = homeBaseTerrainReader(terrain, state.terrainChanges)(action.position);
         if (block) {
           let hit: ReturnType<typeof hitHomeBaseTerrain>;
@@ -143,9 +168,11 @@ export class HomeBaseService {
           try { hit = hitHomeBaseStructure(object, tool, terrain); }
           catch (error) { throw new BadRequestException((error as Error).message); }
           if (object.kind === 'chest') {
-            const status = hit.hp === 0
-              ? await this.inventory.removeEmptyContainer(characterId, object.inventoryId, content, context)
-              : await this.inventory.emptyContainerStatus(characterId, object.inventoryId, content, context);
+            const status = visit
+              ? await this.inventory.locationChestStatus(visit.locationId, object.inventoryId, hit.hp === 0, context)
+              : hit.hp === 0
+                ? await this.inventory.removeEmptyContainer(characterId, object.inventoryId, content, context)
+                : await this.inventory.emptyContainerStatus(characterId, object.inventoryId, content, context);
             if (status === 'not-empty') throw new BadRequestException('Сначала освободите сундук');
             if (status === 'unavailable') throw new BadRequestException('Сундук недоступен');
           }
@@ -166,7 +193,7 @@ export class HomeBaseService {
           state.features = state.features.map(entry => entry.id === feature.id ? { ...entry, hp: hit.hp } : entry);
           openedCell = hit.hp === 0;
         }
-        state.lastHitAt = now;
+        if (!visit) state.lastHitAt = now;
       } else if (action.type === 'open-treasure') {
         const treasure = homeBaseTerrainReader(terrain, state.terrainChanges)(action.position);
         const loot = seasonal ? treasure?.drops ?? [] : homeBaseTreasure;
@@ -178,7 +205,8 @@ export class HomeBaseService {
       } else if (action.type === 'drop') {
         const id = randomUUID(), expiresAt = now + homeBaseDropMs;
         const dropped = await this.inventory.dropBackpackItem(characterId, action.instanceId, action.quantity, id, expiresAt, content, context);
-        state.drops.push({ id, ...dropped, position: homeBaseDropLanding(state, action.position, terrain), expiresAt });
+        state.drops.push({ id, ...dropped, position: homeBaseDropLanding(state, action.position, terrain), expiresAt,
+          ...(visit && { ownerCharacterId: characterId }) });
       } else {
         await this.inventory.pickUpBackpackItem(characterId, action.dropId, now, content, context);
         state.drops = state.drops.filter(drop => drop.id !== action.dropId);
@@ -187,9 +215,5 @@ export class HomeBaseService {
         state.drops = state.drops.map(drop => ({ ...drop, position: homeBaseDropLanding(state, drop.position, terrain) }));
       }
       state.revision++;
-      await this.repository.save(characterId, record, context);
-      await this.repository.record(characterId, operationId, signature, context);
-      return homeBaseView(state, now, terrain);
-    });
   }
 }

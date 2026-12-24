@@ -36,7 +36,7 @@ namespace ElementalTactics
         }
     }
 
-    internal sealed class BaseWorld : MonoBehaviour
+    internal sealed partial class BaseWorld : MonoBehaviour
     {
         private const int TargetLayers = Physics.DefaultRaycastLayers;
         private readonly Dictionary<Vector3Int, BaseVoxel> voxels = new();

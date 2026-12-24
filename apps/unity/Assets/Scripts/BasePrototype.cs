@@ -14,6 +14,7 @@ namespace ElementalTactics
         private BaseHud hud;
         private BaseWorld world;
         private GameApi api;
+        private string accountId;
         private NamedRecord hero;
         private MapView map;
         private string season;
@@ -33,7 +34,7 @@ namespace ElementalTactics
         private string BasePath => "/characters/" + hero.id + "/home-base";
         private string SeasonQuery => season == null ? "" : "?season=" + season;
         private string PendingKey => "base-prototype.pending:" + api.Origin + ":" + hero.id +
-            (season == null ? "" : ":" + season);
+            (visit != null ? ":" + visit.visitId + ":" + visit.membershipId : season == null ? "" : ":" + season);
         private string HeldKey => "base-prototype.held:" + api.Origin + ":" + hero.id;
         private long ServerTime => snapshot.serverTime + (long)((Time.realtimeSinceStartupAsDouble - receivedAt) * 1000d);
 
@@ -65,9 +66,10 @@ namespace ElementalTactics
         private void ConnectionMenu(string error = "")
         {
             busy = false;
-            hud.Menu("Тихая пристань", error.Length == 0 ? "Личная база · Игрок 1" : error);
+            hud.Menu("Тихая пристань", error ?? "");
 #if UNITY_WEBGL && !UNITY_EDITOR
             hud.Choice("Подключиться снова", () => StartCoroutine(Connect()));
+            hud.Choice("Выбрать аккаунт", () => StartCoroutine(ChooseAccount()));
 #else
             hud.Line("Адрес игрового сервера");
             var address = hud.Address(serverOrigin);
@@ -87,14 +89,21 @@ namespace ElementalTactics
 #endif
         }
 
-        private IEnumerator Connect()
+        private string AccountKey => "base-prototype.account:" + serverOrigin;
+        private string HeroKey => "base-prototype.hero:" + serverOrigin + ":" + accountId;
+
+        private IEnumerator Connect(string selectedAccount = null, bool chooseHero = false)
         {
             if (busy) yield break;
             busy = true;
+            ResetSocial();
+            ResetExpedition();
+            hero = null;
+            accountId = selectedAccount ?? PlayerPrefs.GetString(AccountKey, DemoAccount);
             hud.Menu("Тихая пристань", "Подключение к игровому серверу…");
             api = new GameApi(serverOrigin);
             var login = new Reply<Login>();
-            yield return api.Send("/identity/session", JsonUtility.ToJson(new AccountSelection { accountId = DemoAccount }), login);
+            yield return api.Send("/identity/session", JsonUtility.ToJson(new AccountSelection { accountId = accountId }), login);
             if (!login.Succeeded || string.IsNullOrEmpty(login.Data.token))
             {
                 ConnectionMenu(login.Error ?? "Игровая сессия не создана.");
@@ -102,20 +111,56 @@ namespace ElementalTactics
             }
             api.Token = login.Data.token;
 
-            var selection = new Reply<HeroSelection>();
-            yield return api.Send("/identity/session/character",
-                JsonUtility.ToJson(new HeroSelection { characterId = DemoHero }), selection);
-            if (selection.Data?.characterId != DemoHero)
+            var characters = new Reply<RecordList>();
+            yield return api.ReadRecords("/characters", characters);
+            if (characters.Data?.items == null)
             {
-                ConnectionMenu(selection.Error ?? "Сервер не выбрал Искру. Проверьте начальные данные.");
+                ConnectionMenu(characters.Error);
                 yield break;
             }
-            var character = new Reply<NamedRecord>();
-            yield return api.Send("/characters/" + DemoHero, null, character);
-            hero = character.Data;
-            if (hero?.id != DemoHero)
+            var savedHero = PlayerPrefs.GetString(HeroKey, accountId == DemoAccount ? DemoHero : "");
+            var preferred = Array.Find(characters.Data.items, character => character.id == savedHero);
+            if (!chooseHero && (preferred != null || characters.Data.items.Length == 1 || accountId == DemoAccount && characters.Data.items.Length > 0))
             {
-                ConnectionMenu(character.Error ?? "Сервер не прислал данные Искры.");
+                yield return SelectHero(preferred ?? characters.Data.items[0]);
+                yield break;
+            }
+            busy = false;
+            hud.Menu("Персонажи", login.Data.account?.name ?? "");
+            foreach (var character in characters.Data.items)
+                hud.Choice(character.name, () => StartCoroutine(SelectHero(character)));
+            if (characters.Data.items.Length == 0) hud.Line("На аккаунте нет персонажей.");
+            hud.Choice("Выбрать другой аккаунт", () => StartCoroutine(ChooseAccount()));
+        }
+
+        private IEnumerator ChooseAccount()
+        {
+            if (busy) yield break;
+            busy = true;
+            var accounts = new Reply<RecordList>();
+            yield return new GameApi(serverOrigin).ReadRecords("/accounts", accounts);
+            busy = false;
+            if (accounts.Data?.items == null)
+            {
+                if (hero == null) ConnectionMenu(accounts.Error);
+                else ShowMap(accounts.Error);
+                yield break;
+            }
+            hud.Menu("Аккаунты", "");
+            foreach (var account in accounts.Data.items)
+                hud.Choice(account.name, () => StartCoroutine(Connect(account.id, true)));
+            hud.Choice("Назад", () => { if (hero == null) ConnectionMenu(); else ShowMap(); });
+        }
+
+        private IEnumerator SelectHero(NamedRecord character)
+        {
+            busy = true;
+            var selection = new Reply<HeroSelection>();
+            yield return api.Send("/identity/session/character",
+                JsonUtility.ToJson(new HeroSelection { characterId = character.id }), selection);
+            if (selection.Data?.characterId != character.id)
+            {
+                ConnectionMenu(selection.Error ?? "Сервер не выбрал персонажа.");
                 yield break;
             }
 
@@ -126,12 +171,16 @@ namespace ElementalTactics
                 ConnectionMenu(mapReply.Error ?? "Сервер не прислал карту.");
                 yield break;
             }
+            hero = character;
             map = mapReply.Data;
+            PlayerPrefs.SetString(AccountKey, accountId);
+            PlayerPrefs.SetString(HeroKey, hero.id);
             ShowMap();
         }
 
         private void ShowMap(string error = "")
         {
+            HideSocialParty();
             ReleaseMouse();
             busy = false;
             if (world != null)
@@ -152,6 +201,10 @@ namespace ElementalTactics
             }
             if (!map.locations.Any(location => location.kind == "base"))
                 hud.Line("На карте сервера нет личной базы.");
+            hud.Choice("Групповой поход", () => StartCoroutine(ShowExpeditionChoices()));
+            hud.Choice("Группа", ShowSocialParty);
+            hud.Choice("Чат", ToggleSocialChat);
+            hud.Choice("Сменить игрока", () => StartCoroutine(ChooseAccount()));
             hud.Choice("Подключение", () => ConnectionMenu());
         }
 
@@ -159,6 +212,7 @@ namespace ElementalTactics
         {
             if (busy) yield break;
             busy = true;
+            HideSocialParty();
             season = destinationSeason;
             var name = season switch { "summer" => "Летний участок", "winter" => "Зимний участок", _ => location.name };
             hud.Menu(name, "Загрузка базы…");
@@ -173,9 +227,7 @@ namespace ElementalTactics
 
             var scene = new Reply<SceneConfig>();
             yield return api.Send(BasePath + "/scene" + SeasonQuery, null, scene);
-            if (scene.Data?.plot == null || scene.Data.movement == null || scene.Data.plot.blockSizeMeters <= 0f ||
-                scene.Data.builds == null || scene.Data.builds.Length == 0 || scene.Data.terrain?.materials == null ||
-                scene.Data.terrain.layers == null || scene.Data.terrain.cells == null)
+            if (!ValidScene(scene.Data))
             {
                 ShowMap(scene.Error ?? "От сервера не получены настройки участка.");
                 yield break;
@@ -194,33 +246,53 @@ namespace ElementalTactics
                 yield break;
             }
 
-            config = scene.Data;
+            OpenWorld(scene.Data, state.Data);
+            yield return ReadInventory();
+            FinishOpeningWorld();
+        }
+
+        private static bool ValidScene(SceneConfig scene) =>
+            scene?.plot != null && scene.movement != null && scene.plot.blockSizeMeters > 0f &&
+            scene.builds?.Length > 0 && scene.terrain?.materials != null &&
+            scene.terrain.layers != null && scene.terrain.cells != null;
+
+        private void OpenWorld(SceneConfig scene, BaseSnapshot state)
+        {
+            config = scene;
             selected = null;
             touchAim = Application.isMobilePlatform || (Input.touchSupported && !Input.mousePresent);
             lastCursor = Input.mousePosition;
             heldItemId = PlayerPrefs.GetString(HeldKey, "");
             inventory = null;
+            snapshot = null;
             notice = touchAim ? "Потяните по сцене, чтобы повернуть камеру."
                 : "Tab · режим мыши   ·   Удерживайте ПКМ для поворота камеры";
             pending = ReadPending();
-            world = new GameObject("Личная база").AddComponent<BaseWorld>();
+            world = new GameObject(visit == null ? "Личная база" : "Групповой участок").AddComponent<BaseWorld>();
             world.Open(config);
-            UpdateSnapshot(state.Data);
+            UpdateSnapshot(state);
             hud.CloseMenu();
             hud.ShowControls(ChooseBuild, () => OpenInventory(""), () => StartCoroutine(Refresh()), LeaveBase,
-                Place, Interact, () => jump = true, Retry, ToggleMouseMode);
-            yield return ReadInventory();
+                Place, Interact, () => jump = true, Retry, ToggleMouseMode, ShowSocialParty, ToggleSocialChat);
+        }
+
+        private void FinishOpeningWorld()
+        {
             busy = false;
             if (pending != null) notice = "Результат предыдущей операции ещё не подтверждён.";
         }
 
         private void LeaveBase()
         {
-            if (!busy) ShowMap();
+            if (busy) return;
+            if (visit != null) StartCoroutine(LeaveExpedition());
+            else ShowMap();
         }
 
         private void Update()
         {
+            TickExpedition();
+            var socialHasInput = UpdateSocial();
             if (world == null) return;
             var now = ServerTime;
             world.UpdateDrops(now);
@@ -231,6 +303,7 @@ namespace ElementalTactics
             }
             TrackPointer();
             hud.Status(notice, pending != null, busy);
+            if (socialHasInput) return;
             if (Input.GetKeyDown(KeyCode.Escape))
             {
                 if (hud.MenuOpen) CloseInventory();
@@ -272,13 +345,14 @@ namespace ElementalTactics
 
         private void OnDestroy()
         {
+            ResetSocial();
             if (world != null) ReleaseMouse();
         }
 
-        private void StartCommand(string body, bool transfer, string itemInstanceId = null)
+        private void StartCommand(string body, bool transfer, string itemInstanceId = null, string sharedChestId = null)
         {
             if (busy || pending != null) return;
-            pending = new PendingCommand { body = body, transfer = transfer, itemInstanceId = itemInstanceId };
+            pending = new PendingCommand { body = body, transfer = transfer, itemInstanceId = itemInstanceId, sharedChestId = sharedChestId };
             PlayerPrefs.SetString(PendingKey, JsonUtility.ToJson(pending));
             PlayerPrefs.Save();
             StartCoroutine(Submit());
@@ -302,7 +376,15 @@ namespace ElementalTactics
             busy = true;
             notice = "Отправка команды…";
             if (inventoryOpen != null) ShowInventory();
-            if (pending.transfer || Guid.TryParse(pending.itemInstanceId, out _))
+            if (visit != null && !string.IsNullOrEmpty(pending.sharedChestId))
+            {
+                yield return ConfirmExpeditionPose();
+                var transfer = new Reply<InventoryResult>();
+                yield return api.Send(SharedChestPath(pending.sharedChestId), AddMembership(pending.body), transfer);
+                if (transfer.Data?.itemIds != null) yield return ReadSnapshot();
+                yield return Resolve(transfer.Data?.itemIds != null, transfer.Rejected, transfer.Status, transfer.Error);
+            }
+            else if (pending.transfer || Guid.TryParse(pending.itemInstanceId, out _))
             {
                 var transfer = new Reply<InventoryResult>();
                 var path = pending.transfer ? "/inventory-transfers" : $"/item-instances/{pending.itemInstanceId}/actions";
@@ -311,8 +393,9 @@ namespace ElementalTactics
             }
             else
             {
+                yield return ConfirmExpeditionPose();
                 var change = new Reply<BaseSnapshot>();
-                yield return api.Send(BasePath + "/actions", pending.body, change);
+                yield return api.Send(ActionPath, ExpeditionActionBody(pending.body), change);
                 if (change.Data?.objects != null) UpdateSnapshot(change.Data);
                 yield return Resolve(change.Data?.objects != null, change.Rejected, change.Status, change.Error);
             }
@@ -347,29 +430,46 @@ namespace ElementalTactics
 
         private IEnumerator ReadSnapshot()
         {
+            var activeWorld = world;
             var state = new Reply<BaseSnapshot>();
-            yield return api.Send(BasePath + SeasonQuery, null, state);
+            yield return api.Send(SnapshotPath, null, state);
+            if (world == null || world != activeWorld) yield break;
             if (state.Data?.objects != null) UpdateSnapshot(state.Data);
             else notice = state.Error ?? "От сервера не получено состояние участка.";
         }
 
         private void UpdateSnapshot(BaseSnapshot state)
         {
+            if (visit != null && snapshot != null && world != null && snapshot.revision > state.revision) return;
             snapshot = state;
             receivedAt = Time.realtimeSinceStartupAsDouble;
             world.Show(state, state.serverTime);
         }
 
-        private IEnumerator ReadInventory()
+        private IEnumerator ReadInventory(bool poseConfirmed = false)
         {
+            var activeWorld = world;
+            var chestId = inventoryOpen;
+            var sharedChest = visit != null && !string.IsNullOrEmpty(chestId);
+            if (sharedChest && !poseConfirmed) yield return ConfirmExpeditionPose();
             var fresh = new Reply<InventoryView>();
-            yield return api.Send("/characters/" + hero.id + "/inventories", null, fresh);
+            var path = sharedChest ? SharedChestPath(chestId) : "/characters/" + hero.id + "/inventories";
+            yield return api.Send(path, null, fresh);
+            if (world == null || world != activeWorld || sharedChest && chestId != inventoryOpen) yield break;
             if (fresh.Data?.inventories != null && fresh.Data.items != null && fresh.Data.definitions != null)
             {
                 inventory = fresh.Data;
                 UpdateHeld();
             }
-            else notice = fresh.Error ?? "От сервера не получен инвентарь.";
+            else
+            {
+                if (sharedChest && inventory?.inventories != null)
+                {
+                    inventory.inventories = inventory.inventories.Where(item => item.id != chestId).ToArray();
+                    inventory.items = inventory.items.Where(item => item.inventoryId != chestId).ToArray();
+                }
+                notice = fresh.Error ?? "От сервера не получен инвентарь.";
+            }
         }
 
         private string BuildName(string kind) => config.builds.FirstOrDefault(entry => entry.kind == kind)?.name ?? kind;

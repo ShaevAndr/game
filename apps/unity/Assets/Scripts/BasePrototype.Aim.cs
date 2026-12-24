@@ -203,7 +203,7 @@ namespace ElementalTactics
             if (placed.kind == "chest")
             {
                 var open = busy ? AimAction.None : AimAction.Open;
-                var filled = inventory?.items.Any(item => item.inventoryId == placed.inventoryId) ?? false;
+                var filled = visit == null && (inventory?.items.Any(item => item.inventoryId == placed.inventoryId) ?? false);
                 if (filled) return new AimChoice(target, title + " · сначала освободите сундук", open, "Открыть");
                 if (!canHit) return new AimChoice(target, title, open, "Открыть");
             }

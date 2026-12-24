@@ -11,6 +11,10 @@ export abstract class InventoryRepository {
   abstract saveGroundItem(id: string, item: ItemInstance, expiresAt: number, context: TransactionContext): Promise<void>;
   abstract takeGroundItem(ownerId: string, id: string, now: number, context: TransactionContext): Promise<ItemInstance | undefined>;
   abstract deleteExpiredGroundItems(ownerId: string, now: number, context: TransactionContext): Promise<void>;
+  abstract insertLocationChest(locationId: string, chestId: string, state: InventoryState, context: TransactionContext): Promise<void>;
+  abstract lockLocationChest(locationId: string, chestId: string, context: TransactionContext): Promise<InventoryState | undefined>;
+  abstract saveLocationChest(locationId: string, chestId: string, state: InventoryState, context: TransactionContext): Promise<void>;
+  abstract deleteLocationChest(locationId: string, chestId: string, context: TransactionContext): Promise<void>;
   abstract claimOperation(id: string, signature: string, context: TransactionContext): Promise<{ signature: string; result: InventoryResult | null }>;
   abstract finishOperation(id: string, result: InventoryResult, context: TransactionContext): Promise<void>;
 }
